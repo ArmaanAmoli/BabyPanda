@@ -3,6 +3,7 @@ import {
 	formatAge,
 	formatCreatedAt,
 	matchSession,
+	sortByLastActive,
 	type SessionSummary,
 } from './sessions';
 
@@ -17,6 +18,7 @@ function session(
 		messagesCount: 0,
 		tokensInContextWindow: 0,
 		name: 'untitled-1',
+		lastActiveAt: 0,
 		...overrides,
 	};
 }
@@ -76,6 +78,37 @@ describe('formatCreatedAt', () => {
 	test('renders local date and time, zero padded', () => {
 		const local = new Date(2026, 10, 17, 9, 5).getTime();
 		expect(formatCreatedAt(local)).toBe('2026-11-17 09:05');
+	});
+});
+
+describe('sortByLastActive', () => {
+	test('the most recently used session comes first', () => {
+		const ordered = sortByLastActive([
+			session('01A', {createdAt: 100, lastActiveAt: 100}),
+			session('01B', {createdAt: 200, lastActiveAt: 900}),
+			session('01C', {createdAt: 300, lastActiveAt: 500}),
+		]);
+		expect(ordered.map(item => item.id)).toEqual(['01B', '01C', '01A']);
+	});
+
+	test('a session with no recorded activity sorts by its creation time', () => {
+		const ordered = sortByLastActive([
+			session('01A', {createdAt: 100, lastActiveAt: null}),
+			session('01B', {createdAt: 900, lastActiveAt: 500}),
+			session('01C', {createdAt: 700, lastActiveAt: null}),
+		]);
+		// 01C falls back to its creation time (700), which is still more recent
+		// than 01B's recorded activity (500)
+		expect(ordered.map(item => item.id)).toEqual(['01C', '01B', '01A']);
+	});
+
+	test('the input list is left untouched', () => {
+		const input = [
+			session('01A', {createdAt: 100, lastActiveAt: 100}),
+			session('01B', {createdAt: 200, lastActiveAt: 900}),
+		];
+		sortByLastActive(input);
+		expect(input.map(item => item.id)).toEqual(['01A', '01B']);
 	});
 });
 

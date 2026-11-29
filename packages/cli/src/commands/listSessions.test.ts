@@ -7,6 +7,7 @@ function session(
 	createdAt: number,
 	messagesCount: number,
 	name = 'untitled-1',
+	lastActiveAt = createdAt,
 ): SessionSummary {
 	return {
 		id,
@@ -15,6 +16,7 @@ function session(
 		messagesCount,
 		tokensInContextWindow: 0,
 		name,
+		lastActiveAt,
 	};
 }
 
@@ -30,7 +32,7 @@ describe('formatSessionTable', () => {
 	test('the header names every column', () => {
 		const [header] = formatSessionTable(SESSIONS, NOW);
 		expect(header).toBe(
-			'  #  SESSION ID                  NAME           MESSAGES  CREATED           AGE',
+			'  #  SESSION ID                  NAME           MESSAGES  CREATED           LAST ACTIVE',
 		);
 	});
 
@@ -53,6 +55,20 @@ describe('formatSessionTable', () => {
 		// 2 and 277 share a column, so the shorter one is padded on the left
 		expect(rows[1]).toContain('         2  2026-11-17 10:00  2h ago');
 		expect(rows[2]).toContain('       277  2026-11-16 06:00  1d ago');
+	});
+
+	test('the last active column reports activity, not creation', () => {
+		const rows = formatSessionTable(
+			[
+				// created long ago but used ten minutes ago
+				session('01A', NOW - 30 * HOUR, 5, 'older', NOW - 10 * 60_000),
+				// created recently but untouched since
+				session('01B', NOW - 2 * HOUR, 1, 'newer', NOW - 3 * HOUR),
+			],
+			NOW,
+		);
+		expect(rows[1]).toContain('10m ago');
+		expect(rows[2]).toContain('3h ago');
 	});
 
 	test('no row carries trailing whitespace', () => {
