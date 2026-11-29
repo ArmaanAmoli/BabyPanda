@@ -1,14 +1,9 @@
 #!/usr/bin/env node
 import React from 'react';
 import {render} from 'ink';
-import App from './app';
 import Bun from 'bun';
 import {startSession} from './services/requests';
 import honoServer, {getServerPort, setServerPort} from '@baby-panda/server';
-import {SessionProvider} from './context/SessionDetails';
-import {PendingPermissionMessagesProvider} from './context/PendingPermissionMessages';
-import {SocketProvider} from './context/WebSocket';
-import {MessageHistoryProvider} from './context/MessageHistory';
 import {
 	activateAlternateScreenBuffer,
 	deactivateAlternateScreenBuffer,
@@ -23,17 +18,20 @@ import {
 } from './utils/terminal/stdio';
 import {MouseProvider} from './context/MouseContext';
 import {TerminalProvider} from './context/Terminal';
-import {ViewPortMessageProvider} from './context/ViewPortMessage';
-import {VisibleMessageProvider} from './context/VisibleMessages';
 import {SettingsProvider} from './context/Settings';
 import {FilteredStdin} from './utils/terminal/filterStdin';
-import {ToolCallsProvider} from './context/ToolCalls';
-import {ToolCallUiProvider} from './context/ToolCallUi';
 import {ScrollProvider} from './context/Scroll';
-import {ReasoningUiProvider} from './context/ReasoningUi';
 import {pandaBannerRows} from './utils/pandaBanner';
-import {closeDatabase, runMigrations, syncWAL} from '@baby-panda/db';
+import {
+	closeDatabase,
+	runMigrations,
+	syncWAL,
+	touchSession,
+} from '@baby-panda/db';
 import {dispatchSystemCommand} from './commands';
+import {getProjectSessions} from './commands/sessionStore';
+import {SessionGate} from './components/sessionGate';
+import type {SessionSummary} from './commands/sessions';
 
 /*
 	System commands (`babypanda list`, `babypanda delete`, `babypanda install`)
@@ -153,9 +151,10 @@ const shutdown = (exitCode: number, error?: unknown) => {
 	if (error !== undefined) {
 		console.error('BabyPanda stopped unexpectedly:', error);
 	}
-	// only a clean exit gets the farewell; a crash keeps its error visible
-	if (exitCode === 0) {
-		printExitBanner(initialSessionId ?? '');
+	// only a clean exit gets the farewell; a crash keeps its error visible,
+	// and leaving the picker without opening anything has no session to name
+	if (exitCode === 0 && initialSessionId !== null) {
+		printExitBanner(initialSessionId);
 	}
 	process.exit(exitCode);
 };
@@ -164,10 +163,46 @@ process.on('SIGINT', () => shutdown(0));
 process.on('SIGHUP', () => shutdown(0));
 process.on('uncaughtException', error => shutdown(1, error));
 process.on('unhandledRejection', reason => shutdown(1, reason));
-// The dispatch already resolved the session to open, if any; a bare `babypanda`
-// still has to create one.
+/*
+	The dispatch already resolved the session to open, if any. A bare `babypanda`
+	used to always create one; with sessions already in the directory it opens
+	the picker instead, so the session — and the provider tree that reads it —
+	only comes into existence once the user has chosen.
+*/
 let initialSessionId = dispatch.kind === 'session' ? dispatch.sessionId : null;
-if (initialSessionId === null) {
+let pickerSessions: SessionSummary[] | null = null;
+let pickerLoadError: string | null = null;
+
+if (initialSessionId !== null) {
+	// Opening a session is using it, whichever form named it.
+	await touchSession(initialSessionId);
+}
+
+if (
+	initialSessionId === null &&
+	dispatch.kind === 'none' &&
+	process.stdin.isTTY
+) {
+	try {
+		const sessions = await getProjectSessions();
+		// An empty directory has nothing to pick, so it starts a session as it
+		// always did.
+		if (sessions.length > 0) {
+			pickerSessions = sessions;
+		}
+	} catch (error) {
+		// The picker reports this rather than the process dying here: the user
+		// can still start a new session, which is the one action that does not
+		// need the list.
+		pickerLoadError = String(error);
+	}
+}
+
+if (
+	initialSessionId === null &&
+	pickerSessions === null &&
+	pickerLoadError === null
+) {
 	initialSessionId = await startSession();
 }
 
@@ -177,25 +212,17 @@ const {waitUntilExit, unmount} = render(
 			<TerminalProvider>
 				<MouseProvider filteredStdin={filteredStdin}>
 					<ScrollProvider>
-						<SessionProvider id={initialSessionId}>
-							<MessageHistoryProvider>
-								<PendingPermissionMessagesProvider>
-									<ViewPortMessageProvider>
-										<VisibleMessageProvider>
-											<ToolCallsProvider>
-												<SocketProvider>
-													<ToolCallUiProvider>
-														<ReasoningUiProvider>
-															<App />
-														</ReasoningUiProvider>
-													</ToolCallUiProvider>
-												</SocketProvider>
-											</ToolCallsProvider>
-										</VisibleMessageProvider>
-									</ViewPortMessageProvider>
-								</PendingPermissionMessagesProvider>
-							</MessageHistoryProvider>
-						</SessionProvider>
+						<SessionGate
+							sessionId={initialSessionId}
+							sessions={pickerSessions}
+							loadError={pickerLoadError}
+							onSessionOpened={id => {
+								// The farewell banner names the session that was
+								// actually open, which is only known once the
+								// picker has been used.
+								initialSessionId = id;
+							}}
+						/>
 					</ScrollProvider>
 				</MouseProvider>
 			</TerminalProvider>
@@ -219,6 +246,8 @@ stopServer();
 // Ink has unmounted, so the alternate screen can be left and the farewell
 // banner written to the primary screen, where it survives the exit.
 cleanup();
-printExitBanner(initialSessionId ?? '');
+if (initialSessionId !== null) {
+	printExitBanner(initialSessionId);
+}
 
 process.exit(0);
