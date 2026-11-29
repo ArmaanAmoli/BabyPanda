@@ -8,6 +8,7 @@ import {
   getProviders as getProvidersMethod,
   getSessions as getSessionsMethod,
   updateSession as updateSessionMethod,
+  touchSession as touchSessionMethod,
   getSession as getSessionMethod,
   getSessionsByProjectDirectory as getSessionsByProjectDirectoryMethod,
   renameSession as renameSessionMethod,
@@ -46,6 +47,7 @@ export const addProvider = wrapWithSQLSafeExecutor(addProviderMethod);
 export const getProviders = wrapWithSQLSafeExecutor(getProvidersMethod);
 export const getSessions = wrapWithSQLSafeExecutor(getSessionsMethod);
 export const updateSession = wrapWithSQLSafeExecutor(updateSessionMethod);
+export const touchSession = wrapWithSQLSafeExecutor(touchSessionMethod);
 export const getSession = wrapWithSQLSafeExecutor(getSessionMethod);
 export const getSessionsByProjectDirectory = wrapWithSQLSafeExecutor(
   getSessionsByProjectDirectoryMethod,

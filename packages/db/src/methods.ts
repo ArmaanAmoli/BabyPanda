@@ -91,6 +91,9 @@ async function nextUntitledNumber(projectDirectory: string): Promise<number> {
 export async function createSession(parentSessionId?: string) {
   const id: string = ulid();
   const cwd = process.cwd();
+  // A session is active from the moment it exists, so the column starts at the
+  // same value as `createdAt` rather than null.
+  const lastActiveAt = Date.now();
   // A label is unique per project directory, so two processes starting a
   // session in the same folder can pick the same number. The unique index
   // rejects the loser, which then retries with the next free one.
@@ -101,8 +104,8 @@ export async function createSession(parentSessionId?: string) {
         .insert(Session)
         .values(
           parentSessionId
-            ? { id, parentSessionId, projectDirectory: cwd, name }
-            : { id, projectDirectory: cwd, name },
+            ? { id, parentSessionId, projectDirectory: cwd, name, lastActiveAt }
+            : { id, projectDirectory: cwd, name, lastActiveAt },
         );
       return id;
     } catch (error) {
@@ -141,7 +144,7 @@ export async function createMessage(sessionId: string, content: string, role: Ro
         .run();
 
       tx.update(Session)
-        .set({ messagesCount: messageIndex + 1 })
+        .set({ messagesCount: messageIndex + 1, lastActiveAt: creationTime })
         .where(eq(Session.id, sessionId))
         .run();
     },
@@ -238,6 +241,17 @@ export async function updateSession(
   },
 ) {
   await db.update(Session).set(updatedValue).where(eq(Session.id, sessionId));
+}
+
+/**
+ * Marks a session as used now, without touching anything else.
+ *
+ * Called when a session is opened — by the picker, `babypanda open <id>` or the
+ * historical `babypanda <id>` form — so "last active" reflects resuming a
+ * conversation and not only the messages it receives.
+ */
+export async function touchSession(sessionId: string) {
+  await db.update(Session).set({ lastActiveAt: Date.now() }).where(eq(Session.id, sessionId));
 }
 export async function getSession(sessionId: string) {
   const session = await db.select().from(Session).where(eq(Session.id, sessionId));

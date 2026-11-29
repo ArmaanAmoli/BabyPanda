@@ -10,6 +10,7 @@ function session(id: string, messagesCount = 0): SessionSummary {
 		messagesCount,
 		tokensInContextWindow: 0,
 		name: 'untitled-1',
+		lastActiveAt: 0,
 	};
 }
 
