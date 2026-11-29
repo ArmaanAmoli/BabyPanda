@@ -137,6 +137,15 @@ interface ChatCompletionArgs {
   response?: AxiosResponse;
   systemError?: boolean;
   error?: unknown;
+  /**
+   * True when the failure is deterministic: another attempt sends the same
+   * request and gets the same answer. Set when the request body could not be
+   * built at all (an image sent to a text-only model, an unknown model id) and
+   * for the 4xx validation errors this client already declines to retry. The
+   * agent surfaces these immediately instead of spending its retry budget on
+   * identical attempts.
+   */
+  permanent?: boolean;
 }
 
 /** Suffix of the chat-completions endpoint the status route is derived from. */
@@ -200,23 +209,29 @@ class BabyPandaClient {
     requestTools: ModelTool[] = baseTools,
   ): Promise<ChatCompletionArgs> {
     const attempt = retrysDone + 1;
-    const options = {
-      method: 'POST' as const,
-      url: this.url,
-      responseType: 'stream' as const,
-      headers: {
-        accept: 'text/event-stream',
-        'content-type': 'application/json',
-        authorization: this.token,
-      },
-      // Axios `timeout` only bounds the wait for response headers, which is
-      // exactly what busy inference queues hold for minutes. Once the stream
-      // starts flowing, inactivity is guarded separately in the agent loop.
-      timeout: 600_000,
-      data: buildRequestBody(messages, model, provider, reasoningEffort, requestTools),
-    };
     try {
       if (isRetrying) retrysDone += 1;
+      const options = {
+        method: 'POST' as const,
+        url: this.url,
+        responseType: 'stream' as const,
+        headers: {
+          accept: 'text/event-stream',
+          'content-type': 'application/json',
+          authorization: this.token,
+        },
+        // Axios `timeout` only bounds the wait for response headers, which is
+        // exactly what busy inference queues hold for minutes. Once the stream
+        // starts flowing, inactivity is guarded separately in the agent loop.
+        timeout: 600_000,
+        // Built inside the try on purpose. `buildRequestBody` validates the
+        // request and throws -- an image sent to a text-only model, an unknown
+        // model id. Evaluated out here it would escape this method's error
+        // handling entirely and surface as an unhandled rejection in the
+        // agent loop, killing the session with a stack trace instead of a
+        // readable message.
+        data: buildRequestBody(messages, model, provider, reasoningEffort, requestTools),
+      };
       const response = await axios(options);
       if (response.status === 202) {
         // HTTP 202 means "accepted, result pending" (NVIDIA NIM queue): the
@@ -263,13 +278,23 @@ class BabyPandaClient {
         // must not be retried.
         const retriable = status == null || status === 429 || status === 408 || status >= 500;
         if (!retriable) {
-          return { systemError: true, error: details.responseBody };
+          // Deterministic: a 4xx validation error is reproduced exactly by
+          // another attempt, so it is flagged permanent for the agent to
+          // surface immediately rather than after its retry budget.
+          return { systemError: true, permanent: true, error: details.responseBody };
         }
         // Rate limits get a fixed cool-down; every other transient failure
         // backs off linearly with the attempt number (5s, 10s, 15s, capped at
         // 30s) so retries do not hammer a queue that is already congested.
         const delayMs = status === 429 ? 5_000 : Math.min(30_000, 5_000 * attempt);
         await setTimeout(delayMs);
+      } else {
+        // Not a transport failure at all: the request body could not be built
+        // (an image sent to a text-only model, an unknown model id). Nothing
+        // about the network is wrong, so retrying reproduces the identical
+        // rejection -- report it as permanent so the agent can surface it
+        // immediately instead of burning its retry budget.
+        return { systemError: true, permanent: true, error: details.message };
       }
       return await this.retryOrGiveUp(
         messages,
