@@ -12,7 +12,7 @@ import {
 } from '@baby-panda/types';
 import type { UrlApi } from './types'; // verbatimModuleSyntax
 import { baseTools, type ModelTool } from './config/tools';
-import { type ProvidersEnum } from './config/models';
+import { DEFAULT_TEMPERATURE, DEFAULT_TOP_P, type ProvidersEnum } from './config/models';
 import getModelDetails from './services/getModelDetails';
 import { toApiMessages } from './utils/cleanMessages';
 
@@ -91,10 +91,12 @@ export function toProviderMessages(
 /**
  * Builds the body of one chat-completion request.
  *
- * Every model here shares the OpenAI-compatible shape except kimi-k3.1-pro:
- * NVIDIA pins its temperature at 0.95 and its schema rejects any field it does
- * not document, so the sampling fields are dropped for it and its user
- * messages carry `content` as text parts instead of a plain string.
+ * The output budget and the sampling values come from the model's own
+ * `setting` entry, so a model that documents a larger `max_tokens` ceiling is
+ * not held back by a cap shared with the rest. kimi-k3.1-pro is the one model
+ * that takes none of the OpenAI extension fields: NVIDIA pins its temperature
+ * at 0.95 server-side and its schema sets `additionalProperties: false`, so
+ * sending them would fail the whole request.
  */
 function buildRequestBody(
   messages: MessagesArray,
@@ -112,14 +114,18 @@ function buildRequestBody(
     // are converted to the provider's image_url shape.
     messages: toProviderMessages(toApiMessages(messages), modelDetails.multimodal, model),
     tools: requestTools,
-    max_tokens: 8192,
+    // Per-model budget. Reasoning tokens count against `max_tokens` on every
+    // model here, so this ceiling has to cover the trace, the answer and the
+    // tool calls together; one hard-coded 8192 starved the models that
+    // document far larger budgets.
+    max_tokens: modelDetails.setting.maxTokens,
     stream: true,
     stream_options: { include_usage: true },
     reasoning_effort: reasoningEffort,
   };
   if (modelDetails.supportsOpenAiExtensions) {
-    data.temperature = 0.5;
-    data.top_p = 1;
+    data.temperature = modelDetails.setting.temperature ?? DEFAULT_TEMPERATURE;
+    data.top_p = modelDetails.setting.topP ?? DEFAULT_TOP_P;
     data.frequency_penalty = 0;
     data.presence_penalty = 0;
     data.tool_choice = 'auto';
