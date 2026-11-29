@@ -55,11 +55,12 @@ export async function saveProviderKey(
 	}
 }
 
-/** Credentials stored for web-facing tools (Exa today). */
+/** Credentials stored for web-facing tools (Exa today). The server only
+ * reports whether a key exists; the raw key never leaves the server. */
 export interface WebApiKeyInfo {
 	provider: string;
 	endpoint: string;
-	hasKey: string;
+	hasKey: boolean;
 }
 
 export async function getWebApiKeys(): Promise<WebApiKeyInfo[]> {

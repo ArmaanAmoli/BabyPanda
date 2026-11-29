@@ -185,7 +185,14 @@ app.post('/add-provider', async (c) => {
 
 app.get('/web-api-keys', async () => {
   const configured = await getWebApiKeys();
-  return new Response(JSON.stringify(configured), { status: 200 });
+  // Never send the raw key over HTTP: the frontend only needs to know
+  // whether a key exists. The raw value stays server-side for the web tools.
+  const safe = configured.map((item) => ({
+    provider: item.provider,
+    endpoint: item.endpoint,
+    hasKey: Boolean(item.hasKey),
+  }));
+  return new Response(JSON.stringify(safe), { status: 200 });
 });
 
 app.get('/providers', async () => {
