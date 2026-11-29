@@ -113,7 +113,14 @@ const websocketHandler = (c: Context, next: Next) => {
           babyPanda.off('context-update', onContextUpdate);
         };
 
-        [ContentType.content, ContentType.reasoning_content].forEach((eventName) => {
+        // content, reasoning and the dedicated error stream all travel as
+        // `message` events whose payload role is the ContentType itself
+        const streamedContentTypes = [
+          ContentType.content,
+          ContentType.reasoning_content,
+          ContentType.error,
+        ];
+        streamedContentTypes.forEach((eventName) => {
           handlers[eventName] = (data: string) => {
             void onData(eventName, data);
           };

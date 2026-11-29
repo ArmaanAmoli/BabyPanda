@@ -124,4 +124,15 @@ describe('buildTranscriptBoxes', () => {
 	test('an empty transcript produces no boxes', () => {
 		expect(buildTranscriptBoxes(roles())).toEqual([]);
 	});
+
+	test('an error message renders as its own box, separate from content', () => {
+		const boxes = buildTranscriptBoxes(
+			roles(Role.user, ContentType.content, ContentType.error),
+		);
+		expect(boxes).toEqual([
+			{kind: 'user', index: 0},
+			{kind: 'content', indices: [1]},
+			{kind: 'prefix', index: 2},
+		]);
+	});
 });

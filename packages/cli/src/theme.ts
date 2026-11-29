@@ -1,9 +1,10 @@
 /**
  * Colour tokens for the terminal UI.
  *
- * Red and green are reserved for exactly two meanings: tool-call status (the
- * bullet dot) and diff information. Everywhere else uses neutrals, so a green
- * or red pixel always answers "did this succeed?" or "was this line added?".
+ * Red and green are reserved for exactly three meanings: tool-call status (the
+ * bullet dot), diff information, and error text. Everywhere else uses
+ * neutrals, so a green or red pixel always answers "did this succeed?", "was
+ * this line added?" or "did this fail?".
  *
  * The sandbox badge and clipboard toast deliberately keep their own lighter
  * palette and are not defined here.
@@ -13,6 +14,9 @@
 export const STATUS_RUNNING = '#ffe100';
 export const STATUS_DONE = '#73bc59';
 export const STATUS_FAILED = '#d65851';
+
+/** Error stream text: a permanent failure rendered as its own message. */
+export const ERROR_TEXT = '#d65851';
 
 /** Primary text: tool verbs, prompt cursor, skill glyph, menu titles. */
 export const TEXT_WHITE = '#ffffff';

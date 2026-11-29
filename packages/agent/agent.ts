@@ -78,6 +78,17 @@ function countLines(text: string): number {
   return text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
 }
 
+/** Renders any thrown value as a one-line message for the transcript. */
+function errorToString(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
 function parseToolArguments(raw: string): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -483,14 +494,21 @@ export class BabyPandaAgent extends EventEmitter {
     let isRetrying = false;
     let retryAttempts = 0;
     let injectContinuePrompt: boolean = false;
+    let lastIterationError: string | null = null;
     while (true) {
       let errorInThisIteration = false;
       if (isRetrying && retryAttempts >= MAX_REQUEST_RETRY) {
+        // Permanent failure: report it on the dedicated error stream so the
+        // CLI renders it as a separate red message (logError alone leaves the
+        // user with a stopped spinner and no explanation), then end the turn.
+        const reason = lastIterationError ?? 'the model did not produce a usable reply';
+        this.emit(
+          ContentType.error,
+          `\n[request failed after ${MAX_REQUEST_RETRY} retries: ${reason}]\n`,
+        );
+        this.emit('end');
         isRetrying = false;
         retryAttempts = 0;
-        /*
-        add an event emmiter for error that will reported to user that llm can response after sevral retrys
-        */
         this.isRunning = false;
         break;
       }
@@ -579,6 +597,7 @@ export class BabyPandaAgent extends EventEmitter {
           `chat completion request failed: ${this.client.url}`,
           response.error,
         );
+        lastIterationError = errorToString(response.error);
         this.messageQueue.push(MessageQueueEvents.errorInLastIteration);
         // eslint-disable-next-line no-useless-assignment
         errorInThisIteration = true;
@@ -662,6 +681,14 @@ export class BabyPandaAgent extends EventEmitter {
               'LLM reply was empty, retrying',
             );
             this.messageQueue.push(MessageQueueEvents.lastReplyFromLLMWasEmpty);
+            // An empty reply is a failed attempt, not progress: count it
+            // against MAX_REQUEST_RETRY so a provider that keeps answering
+            // with an empty body (e.g. an unhandled HTTP 202) can never make
+            // the loop spin forever.
+            lastIterationError = 'the model returned an empty reply';
+            errorInThisIteration = true;
+            isRetrying = true;
+            retryAttempts += 1;
             resolve('empty reply');
             return;
           }
@@ -964,6 +991,7 @@ export class BabyPandaAgent extends EventEmitter {
           'unhandled rejection while processing the reply',
           err,
         );
+        lastIterationError = errorToString(err);
         this.messageQueue.push(MessageQueueEvents.errorInLastIteration);
         errorInThisIteration = true;
         isRetrying = isRetrying ? isRetrying : true;

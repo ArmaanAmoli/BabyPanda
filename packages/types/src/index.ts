@@ -154,6 +154,12 @@ export enum ContentType {
   tool_result = 'tool_result',
   unidentified = 'unidentified',
   permission = 'permission',
+  /**
+   * Dedicated error stream: server -> CLI chunks of this type render as a
+   * separate, red message in the transcript instead of merging into the
+   * assistant's prose.
+   */
+  error = 'error',
 }
 
 export enum LogType {

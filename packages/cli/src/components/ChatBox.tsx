@@ -17,7 +17,7 @@ import {buildToolCallLayout} from '../utils/toolCallLayout';
 import {ToolCallMessage} from './ToolCallMessage';
 import {ReasoningMessage} from './ReasoningMessage';
 import {pandaBannerRows} from '../utils/pandaBanner';
-import {ASSISTANT_GLYPH, TEXT_WHITE} from '../theme';
+import {ASSISTANT_GLYPH, ERROR_TEXT, TEXT_WHITE} from '../theme';
 
 /** Glyph width plus the space after it: continuation lines align under text. */
 const GLYPH_INDENT = 2;
@@ -57,11 +57,13 @@ function roleGlyph(role: Role | ContentType): string {
 	if (role === Role.user) return '>';
 	if (role === Role.skill) return '⚡';
 	if (role === Role.tool || role === ContentType.tool_call) return '●';
+	if (role === ContentType.error) return '✖';
 	return '◆';
 }
 
 function roleGlyphColor(role: Role | ContentType): string {
 	if (role === Role.user || role === Role.skill) return TEXT_WHITE;
+	if (role === ContentType.error) return ERROR_TEXT;
 	return ASSISTANT_GLYPH;
 }
 
@@ -360,6 +362,8 @@ function GlyphBlock({
 			<Text dimColor>{'┈'.repeat(Math.max(1, width - 1))}</Text>
 		</Box>
 	);
+	// the dedicated error stream renders red, as its own message
+	const textColor = role === ContentType.error ? ERROR_TEXT : undefined;
 
 	return (
 		<>
@@ -383,7 +387,9 @@ function GlyphBlock({
 						<Text>{' '.repeat(GLYPH_INDENT)}</Text>
 					)}
 					<Box flexGrow={1} height={1}>
-						<Text wrap="truncate">{line.content || EMPTY_ROW}</Text>
+						<Text wrap="truncate" color={textColor}>
+							{line.content || EMPTY_ROW}
+						</Text>
 					</Box>
 				</Box>
 			))}
