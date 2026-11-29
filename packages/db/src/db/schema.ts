@@ -12,6 +12,12 @@ export const Session = sqliteTable(
     messagesCount: integer('messages_count').default(0).notNull(),
     tokensInContextWindow: integer('tokens_in_context_window').default(0).notNull(),
     projectDirectory: text('project_directory').notNull(),
+    // When the session was last used: opened, or received a message. Nullable
+    // because the column is added to an existing table; the migration
+    // backfills every row with its `createdAt`, and `createSession` writes it
+    // from the start, so a null only survives on a row an older process
+    // inserted after the backfill ran.
+    lastActiveAt: integer('last_active_at'),
     // Human-facing label, shown in the status bar and `babypanda list`.
     // `createSession` always writes `untitled-<n>`; the default only exists
     // so the column can be added to an existing table.

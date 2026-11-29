@@ -284,4 +284,15 @@ export const migrations: Migration[] = [
       `CREATE UNIQUE INDEX \`session_project_directory_name_unique\` ON \`session\` (\`project_directory\`,\`name\`);`,
     ],
   },
+  {
+    name: '20261129133300_session_last_active',
+    statements: [
+      // Nullable rather than NOT NULL DEFAULT 0: SQLite cannot add a NOT NULL
+      // column without a constant default, and a constant would be a lie. The
+      // backfill gives every existing row its creation time, and
+      // `createSession` writes the real value from here on.
+      `ALTER TABLE \`session\` ADD \`last_active_at\` integer;`,
+      `UPDATE \`session\` SET \`last_active_at\` = \`created_at\` WHERE \`last_active_at\` IS NULL;`,
+    ],
+  },
 ];
