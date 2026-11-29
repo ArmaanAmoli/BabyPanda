@@ -89,6 +89,23 @@ function errorToString(error: unknown): string {
   }
 }
 
+/**
+ * Number of image parts carried by a message list.
+ *
+ * Used to tell the user when the active model cannot take images but the
+ * context still holds them, so an answer that ignores them is never mistaken
+ * for the model having looked.
+ */
+function countImageParts(messages: MessagesArray): number {
+  let count = 0;
+  for (const message of messages) {
+    if (message.role !== Role.user) continue;
+    if (typeof message.content === 'string') continue;
+    count += message.content.filter((part) => part.type === 'image').length;
+  }
+  return count;
+}
+
 function parseToolArguments(raw: string): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -582,6 +599,19 @@ export class BabyPandaAgent extends EventEmitter {
       this.webToolsConfigured = await this.refreshWebTools();
       this.syncWebToolsInstruction();
 
+      // History can still carry images the active model cannot take: a session
+      // resumed after a multimodal model, or a mid-session `/model` switch.
+      // They are dropped from this request (see `toProviderMessages`), so say
+      // so -- otherwise an answer that ignores them reads as the model having
+      // looked and found nothing.
+      const omittedImages = this.modelSupportsImages() ? 0 : countImageParts(this.messages);
+      if (omittedImages > 0) {
+        this.emit(
+          ContentType.error,
+          `\n[omitted ${omittedImages} image(s) from the context: ${this.model} does not support image input. Switch to a multimodal model to include them.]\n`,
+        );
+      }
+
       const response = await this.client.chatCompletion(
         this.messages,
         this.model,
@@ -1024,7 +1054,34 @@ export class BabyPandaAgent extends EventEmitter {
     }
   }
 
+  /**
+   * Whether the active model accepts image input.
+   *
+   * Read from the catalogue on every call rather than cached: `/model` can
+   * change it mid-session, and a stale answer would either reject a valid
+   * image or send one the endpoint refuses.
+   */
+  private modelSupportsImages(): boolean {
+    return Models[this.provider].models[this.model]?.multimodal ?? false;
+  }
+
+  /**
+   * Queues one user message and starts the loop when idle.
+   *
+   * A message carrying images is refused up front when the active model is
+   * text-only, instead of being persisted and then failing on every following
+   * turn. The refusal is reported on the error stream and the message is
+   * dropped entirely -- nothing is written to the database, so the session
+   * stays clean and switching to a multimodal model needs no cleanup.
+   */
   async message(msg: UserMessage) {
+    if (countImageParts([msg]) > 0 && !this.modelSupportsImages()) {
+      this.emit(
+        ContentType.error,
+        `\n[${this.model} does not support image input. Remove the image or switch to a multimodal model.]\n`,
+      );
+      return;
+    }
     this.userMessageQueue.push(msg);
     if (this.isRunning) {
       return;
