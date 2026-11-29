@@ -662,6 +662,13 @@ export class BabyPandaAgent extends EventEmitter {
               'LLM reply was empty, retrying',
             );
             this.messageQueue.push(MessageQueueEvents.lastReplyFromLLMWasEmpty);
+            // An empty reply is a failed attempt, not progress: count it
+            // against MAX_REQUEST_RETRY so a provider that keeps answering
+            // with an empty body (e.g. an unhandled HTTP 202) can never make
+            // the loop spin forever.
+            errorInThisIteration = true;
+            isRetrying = true;
+            retryAttempts += 1;
             resolve('empty reply');
             return;
           }
