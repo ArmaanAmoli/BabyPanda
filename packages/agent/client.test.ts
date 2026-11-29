@@ -274,3 +274,81 @@ describe('BabyPandaClient HTTP 202 (queued) handling', () => {
     }
   });
 });
+
+describe('per-model request settings', () => {
+  /** Records every POST body and answers with an empty SSE stream. */
+  function startCapturingServer(onBody: (body: Record<string, unknown>) => void) {
+    return startMockServer(async (req) => {
+      const url = new URL(req.url);
+      if (req.method === 'POST' && url.pathname === '/v1/chat/completions') {
+        onBody((await req.json()) as Record<string, unknown>);
+        return new Response('data: [DONE]\n\n', {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+  }
+
+  function clientFor(baseUrl: string) {
+    return new BabyPandaClient(
+      { url: `${baseUrl}/v1/chat/completions`, apikey: 'test-key' },
+      'test-session',
+    );
+  }
+
+  async function send(client: BabyPandaClient, model: string) {
+    const result = await client.chatCompletion(
+      MESSAGES,
+      model,
+      ProvidersEnum.Nvidia,
+      ReasoningEffort.high,
+    );
+    expect(result.systemError).toBeFalsy();
+  }
+
+  test('each model sends its own max_tokens budget, not one shared cap', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const { server, baseUrl } = startCapturingServer((body) => bodies.push(body));
+    try {
+      const client = clientFor(baseUrl);
+      await send(client, 'moonshotai/kimi-k3.1-pro');
+      await send(client, 'nvidia/nemotron-3-ultra-550b-a55b');
+      await send(client, 'z-ai/glm-5.3-flash');
+      expect(bodies.map((body) => body.max_tokens)).toEqual([65_536, 32_768, 32_768]);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a model that documents its own sampling pair sends it', async () => {
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      await send(clientFor(baseUrl), 'nvidia/nemotron-3-ultra-550b-a55b');
+      expect(body.temperature).toBe(1);
+      expect(body.top_p).toBe(0.95);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('kimi-k3.1-pro takes none of the OpenAI extension fields', async () => {
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      await send(clientFor(baseUrl), 'moonshotai/kimi-k3.1-pro');
+      expect(body.max_tokens).toBe(65_536);
+      expect(body.temperature).toBeUndefined();
+      expect(body.top_p).toBeUndefined();
+      expect(body.tool_choice).toBeUndefined();
+    } finally {
+      server.stop();
+    }
+  });
+});
