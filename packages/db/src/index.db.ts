@@ -1,7 +1,7 @@
 import * as path from 'path';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import os from 'os';
-import { existsSync, mkdirSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'fs';
 import { Database } from 'bun:sqlite';
 import { migrations } from './migrations';
 import { getProjectName, logError } from '@baby-panda/utils';
@@ -25,6 +25,38 @@ if (IN_DEV_MODE && !existsSync(testDbFilePath)) {
 }
 const sqliteFilePath = IN_DEV_MODE ? testDbFilePath : dbFilePath;
 const dbFile = 'file://' + sqliteFilePath;
+
+/**
+ * Restricts the database directory and files to the owning user only, so no
+ * other user on the machine (or via network file sharing) can read the stored
+ * API keys and chat history. Runs on every startup, so permissions loosened
+ * later are re-tightened on the next launch. The 0700 directory also shields
+ * the WAL/SHM sidecars SQLite creates at runtime. chmod is effectively a
+ * no-op on Windows, where ACLs already restrict files to the user; failures
+ * are logged instead of crashing startup.
+ */
+function secureDatabaseFiles() {
+  try {
+    chmodSync(dbFolderPath, 0o700);
+    const files = [dbFilePath, testDbFilePath].flatMap((base) => [
+      base,
+      `${base}-wal`,
+      `${base}-shm`,
+    ]);
+    for (const file of files) {
+      if (existsSync(file)) chmodSync(file, 0o600);
+    }
+  } catch (err) {
+    void logError(
+      LogType.db,
+      getProjectName(),
+      'permissions',
+      'unable to restrict database file permissions to the current user',
+      err,
+    );
+  }
+}
+secureDatabaseFiles();
 
 const db = drizzle({ client: new Database(sqliteFilePath) });
 // Drizzle's `run` only executes the first statement of a multi-statement
