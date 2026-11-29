@@ -84,7 +84,7 @@ Once the command is registered (see [System commands](#system-commands)),
 `babypanda open <session-id>` resumes one. A bare `babypanda` in a directory
 that already has sessions opens a picker instead of starting a new one: it
 lists each session's name, id and when it was last active, filters as you
-type, and `N` starts a new session. `babypanda new` skips the picker.
+type, and `Ctrl+N` starts a new session. `babypanda new` skips the picker.
 
 Provider API keys are stored in the local BabyPanda database. Configure a
 provider from the setup prompt when the CLI starts, or use `/provider` later.

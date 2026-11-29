@@ -124,13 +124,13 @@ Sessions in /home/me/project                              2 of 2 sessions
  1  refactor auth      01M77HWGB50QE8H3MTHFGPC4XY  2h ago
  2  untitled-2          01M76GD4617ZTSHNMWRWZ322Z0  1d ago
 
-↑↓ move · enter open · N new · ctrl+l clear · esc quit
+↑↓ move · enter open · ctrl+n new · ctrl+l clear · esc quit
 ```
 
 Each row carries the session's name, its id and when it was last active, most
 recently active first. Typing filters by name — a case-insensitive substring
 match — and `Ctrl+L` clears the field. `Enter` opens the highlighted session,
-exactly as `babypanda open <session-id>` does, and `N` starts a new one.
+exactly as `babypanda open <session-id>` does, and `Ctrl+N` starts a new one.
 
 The picker needs an interactive terminal. With a piped or redirected stdin it
 stays out of the way and starts a session, as it always did, so scripts are
