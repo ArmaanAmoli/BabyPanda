@@ -6,9 +6,11 @@ exactly what the UI sees.
 
 | Command                            | What it does                                          |
 | ---------------------------------- | ----------------------------------------------------- |
-| `babypanda`                        | Start a new session in the current directory          |
+| `babypanda`                        | Pick a session in this directory, or start a new one  |
+| `babypanda new`                    | Start a new session without picking one               |
 | `babypanda <session-id>`           | Open an existing session                              |
 | `babypanda open <session-id>`      | Open an existing session (explicit form of the above) |
+| `babypanda open`                   | Pick a session in this directory                      |
 | `babypanda list`                   | List the sessions in the current directory            |
 | `babypanda delete <session-id>...` | Delete sessions in the current directory              |
 | `babypanda install`                | Register `babypanda` on this computer                 |
@@ -95,7 +97,7 @@ babypanda list
 ```text
 Sessions in /home/me/project (3)
 
-  #  SESSION ID                  NAME           MESSAGES  CREATED           AGE
+  #  SESSION ID                  NAME           MESSAGES  CREATED           LAST ACTIVE
   1  01M77HWGB50QE8H3MTHFGPC4XY  refactor auth         2  2026-11-17 10:00  2h ago
   2  01M76GD4617ZTSHNMWRWZ322Z0  untitled-2          277  2026-11-16 06:00  1d ago
   3  01M72PYB2NDHZC635C0W3FC3YK  untitled-1          258  2026-11-10 12:29  2026-11-10 12:29
@@ -103,11 +105,37 @@ Sessions in /home/me/project (3)
 Open one with `babypanda open <session-id>`, remove one with `babypanda delete <session-id>`.
 ```
 
-Newest first. `--json` emits the same data as
-`{projectDirectory, sessions: [...]}` for scripting.
+Most recently active first. `LAST ACTIVE` is when the session was last opened or
+received a message, which says more about it than its creation date does.
+`--json` emits the same data as `{projectDirectory, sessions: [...]}` for
+scripting.
 
 Sessions are scoped to the directory they were created in, so `babypanda list`
 only ever shows the ones belonging to `process.cwd()`.
+
+## Picking a session
+
+A bare `babypanda` used to always start a new session. When the directory
+already has sessions it opens a picker instead:
+
+```text
+Sessions in /home/me/project                              2 of 2 sessions
+› Search sessions by name…
+ 1  refactor auth      01M77HWGB50QE8H3MTHFGPC4XY  2h ago
+ 2  untitled-2          01M76GD4617ZTSHNMWRWZ322Z0  1d ago
+
+↑↓ move · enter open · ctrl+n new · ctrl+l clear · esc quit
+```
+
+Each row carries the session's name, its id and when it was last active, most
+recently active first. Typing filters by name — a case-insensitive substring
+match — and `Ctrl+L` clears the field. `Enter` opens the highlighted session,
+exactly as `babypanda open <session-id>` does, and `Ctrl+N` starts a new one.
+
+The picker needs an interactive terminal. With a piped or redirected stdin it
+stays out of the way and starts a session, as it always did, so scripts are
+never left waiting on a menu. `babypanda new` (or `babypanda --new`) skips the
+picker from an interactive terminal too.
 
 ## Session names
 

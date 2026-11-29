@@ -22,6 +22,7 @@ const page: DocPage = {
         ['`messages_count`', 'Number of persisted messages'],
         ['`tokens_in_context_window`', 'Tokens counted against the model’s context window'],
         ['`project_directory`', 'The directory the session belongs to'],
+        ['`last_active_at`', 'When the session was last opened or received a message'],
         ['`name`', 'Human-facing label, unique inside a directory'],
         ['`provider` / `model`', 'The model settings last used'],
         ['`reasoning_effort`', 'The reasoning effort last used'],
@@ -31,10 +32,24 @@ const page: DocPage = {
       kind: 'p',
       text: 'The model settings are stored on the session row, so reopening a session restores the model and reasoning effort you last used instead of the defaults.',
     },
+    { kind: 'heading', level: 2, text: 'Picking a session' },
+    {
+      kind: 'p',
+      text: 'A bare `babypanda` in a directory that already has sessions opens a picker instead of starting a new one. Each row carries the session name, its id and when it was last active, most recently active first, and typing filters the list by name. `Enter` opens the highlighted session and `Ctrl+N` starts a new one; `babypanda new` skips the picker entirely.',
+    },
+    {
+      kind: 'code',
+      lang: 'text',
+      code: 'Sessions in /home/me/project                    2 of 2 sessions\n› Search sessions by name…\n 1  refactor auth      01M77HWGB50QE8H3MTHFGPC4XY  2h ago\n 2  untitled-2          01M76GD4617ZTSHNMWRWZ322Z0  1d ago\n\n↑↓ move · enter open · ctrl+n new · ctrl+l clear · esc quit',
+    },
+    {
+      kind: 'p',
+      text: 'The picker needs an interactive terminal. With a piped or redirected stdin it stays out of the way and starts a session, so a script is never left waiting on a menu.',
+    },
     { kind: 'heading', level: 2, text: 'Independent, concurrent sessions' },
     {
       kind: 'p',
-      text: 'Sessions are independent. Start the same command in two terminals and you get two sessions, each with its own agent, its own history and its own WebSocket connection. Nothing is shared between them except the database file.',
+      text: 'Sessions are independent. Start the same command in two terminals and the picker opens in each; press `Ctrl+N` in either and you have two sessions, each with its own agent, its own history and its own WebSocket connection. Nothing is shared between them except the database file.',
     },
     {
       kind: 'code',

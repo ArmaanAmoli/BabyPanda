@@ -81,7 +81,10 @@ bun run --filter @baby-panda/cli dev -- SESSION_ID
 
 Once the command is registered (see [System commands](#system-commands)),
 `babypanda list` shows the sessions belonging to a directory and
-`babypanda open <session-id>` resumes one.
+`babypanda open <session-id>` resumes one. A bare `babypanda` in a directory
+that already has sessions opens a picker instead of starting a new one: it
+lists each session's name, id and when it was last active, filters as you
+type, and `Ctrl+N` starts a new session. `babypanda new` skips the picker.
 
 Provider API keys are stored in the local BabyPanda database. Configure a
 provider from the setup prompt when the CLI starts, or use `/provider` later.
@@ -179,16 +182,18 @@ is still required for the intended interactive experience.
 BabyPanda also installs a set of commands that run outside the terminal UI and
 talk to the same local database:
 
-| Command                            | What it does                                 |
-| ---------------------------------- | -------------------------------------------- |
-| `babypanda`                        | Start a new session in the current directory |
-| `babypanda <session-id>`           | Open an existing session                     |
-| `babypanda open <session-id>`      | Open an existing session (explicit form)     |
-| `babypanda list`                   | List the sessions in the current directory   |
-| `babypanda delete <session-id>...` | Delete sessions in the current directory     |
-| `babypanda install`                | Register `babypanda` on this computer        |
-| `babypanda uninstall`              | Remove that registration                     |
-| `babypanda help`                   | Show the usage summary                       |
+| Command                            | What it does                                         |
+| ---------------------------------- | ---------------------------------------------------- |
+| `babypanda`                        | Pick a session in this directory, or start a new one |
+| `babypanda new`                    | Start a new session without picking one              |
+| `babypanda <session-id>`           | Open an existing session                             |
+| `babypanda open <session-id>`      | Open an existing session (explicit form)             |
+| `babypanda open`                   | Pick a session in this directory                     |
+| `babypanda list`                   | List the sessions in the current directory           |
+| `babypanda delete <session-id>...` | Delete sessions in the current directory             |
+| `babypanda install`                | Register `babypanda` on this computer                |
+| `babypanda uninstall`              | Remove that registration                             |
+| `babypanda help`                   | Show the usage summary                               |
 
 Register the command once, then use it from any directory:
 
@@ -196,6 +201,7 @@ Register the command once, then use it from any directory:
 babypanda install          # put `babypanda` on PATH
 babypanda list             # sessions belonging to this directory
 babypanda open 01M77HW     # resume one (a unique prefix is enough)
+babypanda new              # start a fresh one, skipping the picker
 babypanda delete 01M77HW   # remove one, after confirmation
 ```
 
