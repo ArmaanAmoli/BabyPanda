@@ -498,12 +498,12 @@ export class BabyPandaAgent extends EventEmitter {
     while (true) {
       let errorInThisIteration = false;
       if (isRetrying && retryAttempts >= MAX_REQUEST_RETRY) {
-        // Permanent failure: report it in the transcript through the existing
-        // message channel (logError alone leaves the user with a stopped
-        // spinner and no explanation), then end the turn.
+        // Permanent failure: report it on the dedicated error stream so the
+        // CLI renders it as a separate red message (logError alone leaves the
+        // user with a stopped spinner and no explanation), then end the turn.
         const reason = lastIterationError ?? 'the model did not produce a usable reply';
         this.emit(
-          ContentType.content,
+          ContentType.error,
           `\n[request failed after ${MAX_REQUEST_RETRY} retries: ${reason}]\n`,
         );
         this.emit('end');
