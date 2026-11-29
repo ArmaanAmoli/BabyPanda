@@ -598,6 +598,18 @@ export class BabyPandaAgent extends EventEmitter {
           response.error,
         );
         lastIterationError = errorToString(response.error);
+        // A deterministic failure -- the request could not even be built, e.g.
+        // an image sent to a text-only model -- is reported straight away.
+        // Retrying it reproduces the identical error, so spending the retry
+        // budget only delays the message the user needs in order to fix it.
+        if (response.permanent) {
+          this.emit(ContentType.error, `\n[request failed: ${lastIterationError}]\n`);
+          this.emit('end');
+          isRetrying = false;
+          retryAttempts = 0;
+          this.isRunning = false;
+          break;
+        }
         this.messageQueue.push(MessageQueueEvents.errorInLastIteration);
         // eslint-disable-next-line no-useless-assignment
         errorInThisIteration = true;
