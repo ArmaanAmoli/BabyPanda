@@ -49,8 +49,10 @@ describe('agent loop with an empty (non-SSE) reply stream', () => {
     }) as unknown as typeof agent.client.chatCompletion;
 
     const contents: string[] = [];
+    const errors: string[] = [];
     let ended = false;
     agent.on(ContentType.content, (chunk: string) => contents.push(chunk));
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
     agent.on('end', () => {
       ended = true;
     });
@@ -60,10 +62,12 @@ describe('agent loop with an empty (non-SSE) reply stream', () => {
     // Bounded: the loop must not issue more than MAX_REQUEST_RETRY requests
     // for a turn that never produces a usable reply.
     expect(chatCalls).toBe(MAX_REQUEST_RETRY);
-    // The permanent failure is surfaced in the transcript, not just the log.
+    // The permanent failure goes to the dedicated error stream (rendered as a
+    // separate red message by the CLI), not into the assistant's prose.
     expect(ended).toBe(true);
-    const transcript = contents.join('');
-    expect(transcript).toContain(`request failed after ${MAX_REQUEST_RETRY} retries`);
-    expect(transcript).toContain('empty reply');
+    expect(contents.join('')).toBe('');
+    const errorText = errors.join('');
+    expect(errorText).toContain(`request failed after ${MAX_REQUEST_RETRY} retries`);
+    expect(errorText).toContain('empty reply');
   });
 });
