@@ -137,6 +137,11 @@ class BabyPandaClient {
   token: string;
   sessionId: string;
   private maxRetrys: number;
+  /**
+   * Cool-down before re-POSTing a queued (HTTP 202) request when the queued
+   * result cannot be fetched. Public so tests can shrink it.
+   */
+  queuedRetryDelayMs = 5_000;
   private options = {};
   constructor({ url, apikey }: UrlApi, sessionId: string) {
     this.url = url;
@@ -180,6 +185,25 @@ class BabyPandaClient {
     try {
       if (isRetrying) retrysDone += 1;
       const response = await axios(options);
+      if (response.status === 202) {
+        // HTTP 202 means "accepted, result pending" (NVIDIA NIM queue): the
+        // body is `{}` and must never be treated as a streamed reply, or the
+        // agent classifies it as an empty reply and loops forever. With no
+        // way to fetch the queued result, re-POST the original body -- but
+        // bounded by the retry budget exactly like a 429, never unbounded.
+        response.data?.destroy?.();
+        await setTimeout(retryAfterDelayMs(response.headers) ?? this.queuedRetryDelayMs);
+        return await this.retryOrGiveUp(
+          messages,
+          model,
+          provider,
+          reasoningEffort,
+          isRetrying,
+          retrysDone,
+          requestTools,
+          queuedErrorMessage(response),
+        );
+      }
       return { response, systemError: false };
     } catch (error: unknown) {
       const details = await getErrorDetails(error);
@@ -206,22 +230,50 @@ class BabyPandaClient {
         const delayMs = status === 429 ? 5_000 : Math.min(30_000, 5_000 * attempt);
         await setTimeout(delayMs);
       }
-      if (!isRetrying && retrysDone === 0) {
-        isRetrying = true;
-      }
-      if (isRetrying && retrysDone < this.maxRetrys) {
-        return await this._attempt(
-          messages,
-          model,
-          provider,
-          reasoningEffort,
-          true,
-          retrysDone,
-          requestTools,
-        );
-      }
-      return { systemError: true, error };
+      return await this.retryOrGiveUp(
+        messages,
+        model,
+        provider,
+        reasoningEffort,
+        isRetrying,
+        retrysDone,
+        requestTools,
+        error,
+      );
     }
+  }
+
+  /**
+   * Shared tail of every retriable failure (network error, 429, 5xx, queued
+   * 202 whose result cannot be fetched): recurse once more while the retry
+   * budget lasts, otherwise report a system error. The budget is what keeps
+   * a persistently failing provider from looping forever.
+   */
+  private async retryOrGiveUp(
+    messages: MessagesArray,
+    model: string,
+    provider: ProvidersEnum,
+    reasoningEffort: ReasoningEffort,
+    isRetrying: boolean,
+    retrysDone: number,
+    requestTools: ModelTool[],
+    error: unknown,
+  ): Promise<ChatCompletionArgs> {
+    if (!isRetrying && retrysDone === 0) {
+      isRetrying = true;
+    }
+    if (isRetrying && retrysDone < this.maxRetrys) {
+      return await this._attempt(
+        messages,
+        model,
+        provider,
+        reasoningEffort,
+        true,
+        retrysDone,
+        requestTools,
+      );
+    }
+    return { systemError: true, error };
   }
 
   async chatCompletion(
@@ -233,6 +285,37 @@ class BabyPandaClient {
   ): Promise<ChatCompletionArgs> {
     return await this._attempt(messages, model, provider, reasoningEffort, false, 0, requestTools);
   }
+
+}
+
+function getHeaderValue(headers: AxiosResponse['headers'], name: string): string | undefined {
+  const value = headers[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
+/** `Retry-After` header as milliseconds; supports delta-seconds and HTTP-date. */
+function retryAfterDelayMs(headers: AxiosResponse['headers']): number | undefined {
+  const raw = getHeaderValue(headers, 'retry-after');
+  if (raw == null) return undefined;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1_000;
+  const at = Date.parse(raw);
+  if (!Number.isNaN(at)) return Math.max(0, at - Date.now());
+  return undefined;
+}
+
+/**
+ * Error for a queued (HTTP 202) request whose result could not be retrieved.
+ * Names the provider's own tracking headers so the failure is debuggable,
+ * and never lets a 202 masquerade as an "empty reply".
+ */
+function queuedErrorMessage(response: AxiosResponse): string {
+  const requestId = getHeaderValue(response.headers, 'nvcf-reqid') ?? 'unknown';
+  const status = getHeaderValue(response.headers, 'nvcf-status') ?? 'unknown';
+  return (
+    `request was accepted and queued by the provider (nvcf-reqid: ${requestId}, nvcf-status: ${status}) ` +
+    'but the result could not be retrieved; retry the request later.'
+  );
 }
 
 const getErrorDetails = async (error: unknown) => {
