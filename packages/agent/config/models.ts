@@ -123,18 +123,6 @@ export const Models: ModelsType = {
         ],
         multimodal: true,
       },
-      'meta/muse-glimmer-30b': {
-        contextLength: 131000,
-        reasoningEfforts: [
-          ReasoningEffort.none,
-          ReasoningEffort.minimal,
-          ReasoningEffort.low,
-          ReasoningEffort.medium,
-          ReasoningEffort.high,
-          ReasoningEffort.max,
-        ],
-        multimodal: true,
-      },
       'moonshotai/kimi-k3.1-pro': {
         contextLength: 1_000_000,
         // NVIDIA documents `low | high | max` for this model; `none` and
