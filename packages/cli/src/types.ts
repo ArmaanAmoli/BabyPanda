@@ -48,7 +48,6 @@ export interface MessageLine {
 	isFirstLine: boolean;
 	createdAt: number | null;
 	lineLength: number;
-	isIncomplete?: boolean;
 }
 
 export interface ViewPortMessage {

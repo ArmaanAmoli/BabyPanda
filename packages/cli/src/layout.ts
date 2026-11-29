@@ -9,6 +9,21 @@
 /** Horizontal padding the app applies to its main column. */
 export const PADDING_APP = 2;
 
+/**
+ * Glyph width plus the space after it: continuation lines align under text.
+ * Shared so the transcript's wrapping and its rendering agree on how many
+ * columns the glyph costs.
+ */
+export const GLYPH_INDENT = 2;
+
+/**
+ * Columns a transcript message's text occupies: the app column less the glyph
+ * every message draws on its first row.
+ */
+export function getTranscriptTextWidth(columns: number): number {
+	return Math.max(10, columns - 2 * PADDING_APP - GLYPH_INDENT);
+}
+
 /** Blank rows between the chat area and the prompt box. */
 export const GAP_CHAT_BOX_PROMPT_BOX = 1;
 

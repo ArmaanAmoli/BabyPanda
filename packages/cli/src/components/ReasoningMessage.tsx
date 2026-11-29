@@ -100,9 +100,9 @@ export function ReasoningMessage({
 						<Text>{' '.repeat(GLYPH_INDENT)}</Text>
 					)}
 					<Box flexGrow={1} height={1}>
-						<Text wrap="truncate" dimColor>
-							{line.content}
-						</Text>
+						{/* The renderer already dims reasoning; Ink's `dimColor`
+						    would fight the escape sequences it emits. */}
+						<Text wrap="truncate">{line.content}</Text>
 					</Box>
 				</Box>
 			))}

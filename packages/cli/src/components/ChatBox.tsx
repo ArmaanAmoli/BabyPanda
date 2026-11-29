@@ -3,7 +3,7 @@ import {Box, Text} from 'ink';
 import {VirtualizedList} from './VirtualizedList';
 import {useViewPortMessage} from '../hooks/useViewPortMessage';
 import {useTerminal} from '../hooks/useTerminal';
-import {PADDING_APP} from '../layout';
+import {GLYPH_INDENT, PADDING_APP} from '../layout';
 import {useVisibleMessages} from '../hooks/useVisibleMessages';
 import {useMessageHistory} from '../hooks/useMessageHistroy';
 import {useSettings} from '../hooks/useSettings';
@@ -18,9 +18,6 @@ import {ToolCallMessage} from './ToolCallMessage';
 import {ReasoningMessage} from './ReasoningMessage';
 import {pandaBannerRows} from '../utils/pandaBanner';
 import {ASSISTANT_GLYPH, ERROR_TEXT, TEXT_WHITE} from '../theme';
-
-/** Glyph width plus the space after it: continuation lines align under text. */
-const GLYPH_INDENT = 2;
 
 type ChatItem =
 	| {kind: 'banner'; rows: string[]}

@@ -1,14 +1,12 @@
-import React, {SetStateAction, useEffect, useState} from 'react';
+import React, {SetStateAction, useEffect, useRef, useState} from 'react';
 import {createContext} from 'react';
 import {ContentType} from '@baby-panda/types';
 import {useMessageHistory} from '../hooks/useMessageHistroy';
 import {useTerminal} from '../hooks/useTerminal';
 import {breakMessageIntoLines} from '../utils/breakIntoLines';
+import {useMarkdownTheme} from './MarkdownTheme';
 import type {ViewPortMessage} from '../types';
-import {PADDING_APP} from '../layout';
-
-const PADDING_MESSAGE_BOX = 1;
-const MARGIN_TOP_MESSAGE_BOX = 1;
+import {getTranscriptTextWidth} from '../layout';
 
 // A single logical message together with its width-wrapped lines. Keeping the
 // grouping lets the viewport budget for the decoration each message box adds
@@ -32,23 +30,45 @@ export function ViewPortMessageProvider({
 	);
 	const {messageHistory} = useMessageHistory();
 	const {columns} = useTerminal();
+	const theme = useMarkdownTheme();
+
+	// Rendering a message is pure in its content, its width and the theme, so
+	// the result is cached per message object. Streaming replaces only the
+	// message that grew, which means a long transcript costs one render per
+	// chunk instead of one render per message per chunk.
+	const cache = useRef<{
+		width: number;
+		theme: typeof theme;
+		lines: WeakMap<object, ViewPortMessage['lines']>;
+	}>({width: -1, theme, lines: new WeakMap()});
+
+	const maxWidth = getTranscriptTextWidth(columns);
 
 	useEffect(() => {
-		const maxWidth =
-			columns -
-			(MARGIN_TOP_MESSAGE_BOX + 2 * PADDING_APP + 2 * PADDING_MESSAGE_BOX);
+		if (cache.current.width !== maxWidth || cache.current.theme !== theme) {
+			cache.current = {width: maxWidth, theme, lines: new WeakMap()};
+		}
+
 		setViewPortMessages(
-			messageHistory.map(message => ({
-				role: message.role,
-				createdAt: message.createdAt,
-				// tool-call entries render as a component, not as text lines
-				lines:
+			messageHistory.map(message => {
+				const cached = cache.current.lines.get(message);
+				if (cached !== undefined) {
+					return {
+						role: message.role,
+						createdAt: message.createdAt,
+						lines: cached,
+					};
+				}
+
+				const lines =
 					message.role === ContentType.tool_call
 						? []
-						: breakMessageIntoLines(message, maxWidth),
-			})),
+						: breakMessageIntoLines(message, maxWidth, theme);
+				cache.current.lines.set(message, lines);
+				return {role: message.role, createdAt: message.createdAt, lines};
+			}),
 		);
-	}, [columns, messageHistory]);
+	}, [columns, messageHistory, maxWidth, theme]);
 
 	return (
 		<ViewPortMessageContext.Provider

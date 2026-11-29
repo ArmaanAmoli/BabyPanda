@@ -1,94 +1,47 @@
 import type {ChatMessage, MessageLine} from '../types';
-import wcwidth from 'ts-wcwidth';
+import {ContentType} from '@baby-panda/types';
+import {visibleWidth} from './markdown/ansi';
+import {renderMarkdown} from './markdown/render';
+import {splitSettledMarkdown} from './markdown/stream';
+import type {MarkdownTheme} from './markdown/theme';
 
 export type {MessageLine};
 
+/**
+ * Turns one chat message into the terminal rows the transcript draws.
+ *
+ * Rendering and wrapping both live in `utils/markdown`: the renderer knows the
+ * block structure, which is what lets a code block be a continuous band and a
+ * table wrap instead of being cut off. What is left here is splitting the
+ * rendered rows into `MessageLine`s and measuring each one.
+ *
+ * Only the settled half of a streaming message is rendered, so a half-written
+ * fence never appears as a code block that is about to become prose.
+ */
 export function breakMessageIntoLines(
 	message: ChatMessage,
 	maxWidth: number,
+	theme: MarkdownTheme,
 ): MessageLine[] {
 	const {content, role, createdAt} = message;
-	const wrappedContent = Bun.markdown.ansi(content, {columns: maxWidth});
-	// const wrappedContent = content;
-	const result: MessageLine[] = [];
-	let lineLengthBuffer = 0;
-	let lineBuffer: string = '';
-	let isFirstLine = true;
-	let index = 0;
-	while (index < wrappedContent.length) {
-		// A newline ends the current line; it must not become part of the next
-		// one or re-joining the lines would inject blank rows.
-		if (wrappedContent[index] === '\n') {
-			result.push({
-				content: lineBuffer,
-				role,
-				createdAt,
-				isFirstLine,
-				lineLength: lineLengthBuffer,
-			});
-			if (isFirstLine) isFirstLine = false;
-			lineBuffer = '';
-			lineLengthBuffer = 0;
-			index++;
-			continue;
-		}
 
-		// ANSI escape sequences (colors/styles emitted by Bun.markdown.ansi)
-		// occupy zero terminal columns. Appending them without counting keeps
-		// the width budget equal to the visible width, so lines wrap at the
-		// real box width instead of breaking ~half early.
-		if (wrappedContent.charCodeAt(index) === 27) {
-			// ESC [ <params> <letter>
-			let end = index + 1;
-			if (wrappedContent[end] === '[') {
-				end++;
-				while (
-					end < wrappedContent.length &&
-					((wrappedContent[end] >= '0' && wrappedContent[end] <= '9') ||
-						wrappedContent[end] === ';')
-				) {
-					end++;
-				}
-				if (
-					end < wrappedContent.length &&
-					((wrappedContent[end] >= 'A' && wrappedContent[end] <= 'Z') ||
-						(wrappedContent[end] >= 'a' && wrappedContent[end] <= 'z'))
-				) {
-					lineBuffer += wrappedContent.slice(index, end + 1);
-					index = end + 1;
-					continue;
-				}
-			}
-		}
+	// tool-call entries render as a component, not as text lines
+	if (role === ContentType.tool_call) return [];
 
-		const char = wrappedContent[index];
-		const charWidth = wcwidth(char);
-		if (lineLengthBuffer + charWidth <= maxWidth) {
-			lineBuffer += char;
-			lineLengthBuffer += charWidth;
-		} else {
-			result.push({
-				content: lineBuffer,
-				role,
-				createdAt,
-				isFirstLine,
-				lineLength: lineLengthBuffer,
-			});
-			if (isFirstLine) isFirstLine = false;
-			lineBuffer = char;
-			lineLengthBuffer = charWidth;
-		}
-		index++;
-	}
-	if (lineBuffer.length !== 0) {
-		result.push({
-			content: lineBuffer,
-			role,
-			createdAt,
-			isFirstLine,
-			isIncomplete: lineLengthBuffer !== maxWidth,
-			lineLength: lineLengthBuffer,
-		});
-	}
-	return result;
+	const {settled} = splitSettledMarkdown(content);
+	const rows = renderMarkdown(settled, {
+		width: maxWidth,
+		theme,
+		// Reasoning reads as background rather than as content, which is what
+		// the collapsed row's dim treatment already said.
+		dim: role === ContentType.reasoning_content,
+	});
+
+	return rows.map((row, index) => ({
+		content: row,
+		role,
+		createdAt,
+		isFirstLine: index === 0,
+		lineLength: visibleWidth(row),
+	}));
 }

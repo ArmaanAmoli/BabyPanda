@@ -32,6 +32,11 @@ import {ToolCallUiProvider} from './context/ToolCallUi';
 import {ScrollProvider} from './context/Scroll';
 import {ReasoningUiProvider} from './context/ReasoningUi';
 import {pandaBannerRows} from './utils/pandaBanner';
+import {
+	probeTerminalColors,
+	resolveMarkdownTheme,
+} from './utils/markdown/theme';
+import {MarkdownThemeProvider} from './context/MarkdownTheme';
 import {closeDatabase, runMigrations, syncWAL} from '@baby-panda/db';
 import {dispatchSystemCommand} from './commands';
 
@@ -92,6 +97,15 @@ if (typeof Bun !== 'undefined') {
 	process.stdin.resume();
 	process.stdin.setRawMode?.(true);
 }
+
+/*
+	The transcript is styled in the terminal's own vocabulary, which means
+	asking the terminal what its colours are. This has to happen before the
+	alternate screen is entered and before Ink takes the keyboard, and it is
+	bounded: a terminal that does not answer simply gets the fallback palette.
+*/
+const terminalColors = await probeTerminalColors();
+const markdownTheme = resolveMarkdownTheme({colors: terminalColors});
 
 /*
 	since we are using incrimental rendering we need to disable terminal history
@@ -173,33 +187,35 @@ if (initialSessionId === null) {
 
 const {waitUntilExit, unmount} = render(
 	<>
-		<SettingsProvider>
-			<TerminalProvider>
-				<MouseProvider filteredStdin={filteredStdin}>
-					<ScrollProvider>
-						<SessionProvider id={initialSessionId}>
-							<MessageHistoryProvider>
-								<PendingPermissionMessagesProvider>
-									<ViewPortMessageProvider>
-										<VisibleMessageProvider>
-											<ToolCallsProvider>
-												<SocketProvider>
-													<ToolCallUiProvider>
-														<ReasoningUiProvider>
-															<App />
-														</ReasoningUiProvider>
-													</ToolCallUiProvider>
-												</SocketProvider>
-											</ToolCallsProvider>
-										</VisibleMessageProvider>
-									</ViewPortMessageProvider>
-								</PendingPermissionMessagesProvider>
-							</MessageHistoryProvider>
-						</SessionProvider>
-					</ScrollProvider>
-				</MouseProvider>
-			</TerminalProvider>
-		</SettingsProvider>
+		<MarkdownThemeProvider theme={markdownTheme}>
+			<SettingsProvider>
+				<TerminalProvider>
+					<MouseProvider filteredStdin={filteredStdin}>
+						<ScrollProvider>
+							<SessionProvider id={initialSessionId}>
+								<MessageHistoryProvider>
+									<PendingPermissionMessagesProvider>
+										<ViewPortMessageProvider>
+											<VisibleMessageProvider>
+												<ToolCallsProvider>
+													<SocketProvider>
+														<ToolCallUiProvider>
+															<ReasoningUiProvider>
+																<App />
+															</ReasoningUiProvider>
+														</ToolCallUiProvider>
+													</SocketProvider>
+												</ToolCallsProvider>
+											</VisibleMessageProvider>
+										</ViewPortMessageProvider>
+									</PendingPermissionMessagesProvider>
+								</MessageHistoryProvider>
+							</SessionProvider>
+						</ScrollProvider>
+					</MouseProvider>
+				</TerminalProvider>
+			</SettingsProvider>
+		</MarkdownThemeProvider>
 	</>,
 	{
 		alternateScreen: true,
