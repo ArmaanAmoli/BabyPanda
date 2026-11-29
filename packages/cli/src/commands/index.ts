@@ -7,12 +7,15 @@ import {printUsage} from './usage';
 /**
  * What the caller should do with the arguments it was given.
  *
- * - `none`: not a system command, start the terminal UI with a new session
+ * - `none`: not a system command, start the terminal UI — the picker decides
+ *   between resuming a session and creating one
+ * - `new`: start the terminal UI with a fresh session, skipping the picker
  * - `session`: start the terminal UI on this existing session
  * - `exit`: a system command ran, stop with this status
  */
 export type DispatchResult =
 	| {kind: 'none'}
+	| {kind: 'new'}
 	| {kind: 'session'; sessionId: string}
 	| {kind: 'exit'; code: number};
 
@@ -119,6 +122,11 @@ const OPEN_SPEC: FlagSpec = {
 	options: {},
 };
 
+const NEW_SPEC: FlagSpec = {
+	switches: {},
+	options: {},
+};
+
 const INSTALL_SPEC: FlagSpec = {
 	switches: {
 		copy: ['--copy'],
@@ -195,13 +203,28 @@ export async function dispatchSystemCommand(
 				return usageError(parsed.error);
 			}
 			const [reference, ...extra] = parsed.positionals;
+			// A bare `babypanda open` has nothing to resolve, so it is the
+			// picker: the directory's sessions are the list to choose from.
 			if (reference === undefined) {
-				return usageError('open expects a session id');
+				return {kind: 'none'};
 			}
 			if (extra.length > 0) {
 				return usageError('open expects exactly one session id');
 			}
 			return openSession(reference);
+		}
+
+		case 'new':
+		case '--new': {
+			const parsed = parseArguments(rest, NEW_SPEC);
+			if (!parsed.ok) {
+				return usageError(parsed.error);
+			}
+			const [extra] = parsed.positionals;
+			if (extra !== undefined) {
+				return usageError(`unexpected argument ${extra}`);
+			}
+			return {kind: 'new'};
 		}
 
 		case 'install': {

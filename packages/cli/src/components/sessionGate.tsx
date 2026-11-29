@@ -1,0 +1,87 @@
+import React, {useState} from 'react';
+import {SessionProvider} from '../context/SessionDetails';
+import {PendingPermissionMessagesProvider} from '../context/PendingPermissionMessages';
+import {SocketProvider} from '../context/WebSocket';
+import {MessageHistoryProvider} from '../context/MessageHistory';
+import {ViewPortMessageProvider} from '../context/ViewPortMessage';
+import {VisibleMessageProvider} from '../context/VisibleMessages';
+import {ToolCallsProvider} from '../context/ToolCalls';
+import {ToolCallUiProvider} from '../context/ToolCallUi';
+import {ReasoningUiProvider} from '../context/ReasoningUi';
+import {touchSession} from '@baby-panda/db';
+import App from '../app';
+import {startSession} from '../services/requests';
+import {SessionPicker} from './sessionPicker';
+import type {SessionSummary} from '../commands/sessions';
+
+/**
+ * Decides what the terminal UI starts on.
+ *
+ * With a session already resolved — by `babypanda open <id>`, the historical
+ * `babypanda <id>` form, or a choice made in the picker — the app mounts as it
+ * always has. Without one, the picker is shown instead, and the providers
+ * below are deliberately not mounted: every one of them reads the session's
+ * messages, model settings or socket, and none of that exists yet.
+ */
+export function SessionGate({
+	sessionId,
+	sessions,
+	loadError = null,
+	onSessionOpened,
+}: {
+	/** The session to open straight away, when the arguments named one. */
+	sessionId: string | null;
+	/** The directory's sessions, most recently active first. */
+	sessions: SessionSummary[] | null;
+	/** Why the session list could not be read, when it could not be. */
+	loadError?: string | null;
+	/** Called once a session exists, so the host can print its farewell. */
+	onSessionOpened: (sessionId: string) => void;
+}) {
+	const [chosen, setChosen] = useState(sessionId);
+
+	if (chosen !== null) {
+		return (
+			<SessionProvider id={chosen}>
+				<MessageHistoryProvider>
+					<PendingPermissionMessagesProvider>
+						<ViewPortMessageProvider>
+							<VisibleMessageProvider>
+								<ToolCallsProvider>
+									<SocketProvider>
+										<ToolCallUiProvider>
+											<ReasoningUiProvider>
+												<App />
+											</ReasoningUiProvider>
+										</ToolCallUiProvider>
+									</SocketProvider>
+								</ToolCallsProvider>
+							</VisibleMessageProvider>
+						</ViewPortMessageProvider>
+					</PendingPermissionMessagesProvider>
+				</MessageHistoryProvider>
+			</SessionProvider>
+		);
+	}
+
+	const open = async (id: string) => {
+		// Opening a session is using it, so the picker's choice counts as
+		// activity exactly as `babypanda open <id>` does.
+		await touchSession(id);
+		onSessionOpened(id);
+		setChosen(id);
+	};
+
+	return (
+		<SessionPicker
+			sessions={sessions ?? []}
+			loadError={loadError}
+			onOpen={open}
+			onNewSession={async () => {
+				const id = await startSession();
+				onSessionOpened(id);
+				setChosen(id);
+			}}
+		/>
+	);
+}
