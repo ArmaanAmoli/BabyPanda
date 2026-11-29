@@ -71,3 +71,49 @@ describe('agent loop with an empty (non-SSE) reply stream', () => {
     expect(errorText).toContain('empty reply');
   });
 });
+
+describe('agent loop with a permanent request failure', () => {
+  test('an image sent to a text-only model is reported, not crashed on', async () => {
+    // Regression: `buildRequestBody` used to be evaluated outside `_attempt`'s
+    // try, so this error escaped the client as an unhandled rejection and
+    // killed the session with "BabyPanda stopped unexpectedly".
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-image',
+    );
+    let chatCalls = 0;
+    agent.client.chatCompletion = (async () => {
+      chatCalls += 1;
+      return {
+        systemError: true,
+        permanent: true,
+        error:
+          'Model nvidia/nemotron-3-ultra-550b-a55b does not support image input. ' +
+          'Remove the image or switch to a multimodal model.',
+      };
+    }) as unknown as typeof agent.client.chatCompletion;
+
+    const contents: string[] = [];
+    const errors: string[] = [];
+    let ended = false;
+    agent.on(ContentType.content, (chunk: string) => contents.push(chunk));
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+    agent.on('end', () => {
+      ended = true;
+    });
+
+    await agent.message({
+      role: Role.user,
+      content: [{ type: 'image', image: 'data:image/png;base64,AAA=' }],
+    });
+
+    // Reported once, immediately: a deterministic failure must not burn the
+    // retry budget on identical attempts.
+    expect(chatCalls).toBe(1);
+    expect(ended).toBe(true);
+    expect(contents.join('')).toBe('');
+    const errorText = errors.join('');
+    expect(errorText).toContain('does not support image input');
+    expect(errorText).toContain('switch to a multimodal model');
+  });
+});

@@ -14,6 +14,29 @@ function startMockServer(handler: (req: Request) => Response | Promise<Response>
   return { server, baseUrl: `http://127.0.0.1:${server.port}` };
 }
 
+/** Records every POST body and answers with an empty SSE stream. */
+function startCapturingServer(onBody: (body: Record<string, unknown>) => void) {
+  return startMockServer(async (req) => {
+    const url = new URL(req.url);
+    if (req.method === 'POST' && url.pathname === '/v1/chat/completions') {
+      onBody((await req.json()) as Record<string, unknown>);
+      return new Response('data: [DONE]\n\n', {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    }
+    return new Response('not found', { status: 404 });
+  });
+}
+
+/** A client pointed at a local mock server. */
+function clientFor(baseUrl: string) {
+  return new BabyPandaClient(
+    { url: `${baseUrl}/v1/chat/completions`, apikey: 'test-key' },
+    'test-session',
+  );
+}
+
 /** Collects a response stream and parses its `data:` SSE lines like the agent does. */
 async function readSseReply(
   stream: unknown,
@@ -276,28 +299,6 @@ describe('BabyPandaClient HTTP 202 (queued) handling', () => {
 });
 
 describe('per-model request settings', () => {
-  /** Records every POST body and answers with an empty SSE stream. */
-  function startCapturingServer(onBody: (body: Record<string, unknown>) => void) {
-    return startMockServer(async (req) => {
-      const url = new URL(req.url);
-      if (req.method === 'POST' && url.pathname === '/v1/chat/completions') {
-        onBody((await req.json()) as Record<string, unknown>);
-        return new Response('data: [DONE]\n\n', {
-          status: 200,
-          headers: { 'content-type': 'text/event-stream' },
-        });
-      }
-      return new Response('not found', { status: 404 });
-    });
-  }
-
-  function clientFor(baseUrl: string) {
-    return new BabyPandaClient(
-      { url: `${baseUrl}/v1/chat/completions`, apikey: 'test-key' },
-      'test-session',
-    );
-  }
-
   async function send(client: BabyPandaClient, model: string) {
     const result = await client.chatCompletion(
       MESSAGES,
@@ -347,6 +348,134 @@ describe('per-model request settings', () => {
       expect(body.temperature).toBeUndefined();
       expect(body.top_p).toBeUndefined();
       expect(body.tool_choice).toBeUndefined();
+    } finally {
+      server.stop();
+    }
+  });
+});
+
+describe('a request body that cannot be built', () => {
+  const IMAGE_MESSAGES: MessagesArray = [
+    { role: Role.user, content: [{ type: 'image', image: 'data:image/png;base64,AAA=' }] },
+  ];
+
+  test('an image sent to a text-only model returns a structured permanent error', async () => {
+    // Regression: `buildRequestBody` used to be evaluated while building the
+    // axios options, outside `_attempt`'s try, so this throw escaped the
+    // client entirely and surfaced as an unhandled rejection that killed the
+    // agent with "BabyPanda stopped unexpectedly".
+    const client = new BabyPandaClient(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session',
+    );
+    const result = await client.chatCompletion(
+      IMAGE_MESSAGES,
+      'nvidia/nemotron-3-ultra-550b-a55b',
+      ProvidersEnum.Nvidia,
+      ReasoningEffort.high,
+    );
+    expect(result.systemError).toBe(true);
+    expect(result.permanent).toBe(true);
+    expect(String(result.error)).toBe(
+      'Model nvidia/nemotron-3-ultra-550b-a55b does not support image input. ' +
+        'Remove the image or switch to a multimodal model.',
+    );
+  });
+
+  test('an unknown model id is permanent too, not a crash', async () => {
+    const client = new BabyPandaClient(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session',
+    );
+    const result = await client.chatCompletion(
+      MESSAGES,
+      'nvidia/does-not-exist',
+      ProvidersEnum.Nvidia,
+      ReasoningEffort.high,
+    );
+    expect(result.systemError).toBe(true);
+    expect(result.permanent).toBe(true);
+    expect(String(result.error)).toContain('Unknown model');
+  });
+
+  test('a multimodal model still accepts the image and reaches the endpoint', async () => {
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      const client = clientFor(baseUrl);
+      const result = await client.chatCompletion(
+        IMAGE_MESSAGES,
+        'minimaxai/minimax-m3.1-flash',
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBeFalsy();
+      const messages = body.messages as { content: unknown }[];
+      expect(messages[0]?.content).toEqual([
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,AAA=' } },
+      ]);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a 4xx validation error is permanent, so the agent will not retry it', async () => {
+    const { server, baseUrl } = startMockServer((req) => {
+      if (req.method === 'POST') {
+        return new Response('{"error":"bad request"}', {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    try {
+      const result = await clientFor(baseUrl).chatCompletion(
+        MESSAGES,
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBe(true);
+      expect(result.permanent).toBe(true);
+      expect(String(result.error)).toContain('bad request');
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a transient failure is still retried and is not permanent', async () => {
+    // A queued 202 whose result cannot be fetched is the client's transient
+    // path: it re-POSTs until the retry budget runs out. That outcome must
+    // stay retriable at the agent level, so `permanent` has to be absent.
+    let postCount = 0;
+    const { server, baseUrl } = startMockServer((req) => {
+      const url = new URL(req.url);
+      if (req.method === 'POST' && url.pathname === '/v1/chat/completions') {
+        postCount += 1;
+        return queued202('req-retry', 'queued-in-progress');
+      }
+      return new Response('404 page not found', {
+        status: 404,
+        headers: { 'content-type': 'text/plain' },
+      });
+    });
+    try {
+      const client = clientFor(baseUrl);
+      client.queuedRetryDelayMs = 1;
+      client.statusPollInitialDelayMs = 1;
+      const result = await client.chatCompletion(
+        MESSAGES,
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBe(true);
+      expect(result.permanent).toBeUndefined();
+      // maxRetrys (3) retries + the initial POST: the retry path is intact.
+      expect(postCount).toBe(4);
     } finally {
       server.stop();
     }
