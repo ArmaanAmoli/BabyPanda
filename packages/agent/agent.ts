@@ -1080,6 +1080,13 @@ export class BabyPandaAgent extends EventEmitter {
         ContentType.error,
         `\n[${this.model} does not support image input. Remove the image or switch to a multimodal model.]\n`,
       );
+      // The CLI marks itself "responding" before it sends a message and only an
+      // `end` event clears that, so refusing the message without ending the
+      // turn leaves the spinner spinning forever with no reply coming. A turn
+      // that is already in flight owns that spinner, so it is left alone.
+      if (!this.isRunning) {
+        this.emit('end');
+      }
       return;
     }
     this.userMessageQueue.push(msg);
