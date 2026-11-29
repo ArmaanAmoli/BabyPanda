@@ -84,7 +84,7 @@ describe('toProviderMessages', () => {
       { role: Role.system, content: 'sys' },
       { role: Role.user, content: 'hello' },
     ];
-    const converted = toProviderMessages(messages, true, 'm');
+    const converted = toProviderMessages(messages, true);
     expect(converted).toHaveLength(2);
     expect(converted[0]).toEqual({ role: Role.system, content: 'sys' });
     expect(converted[1]).toEqual({ role: Role.user, content: 'hello' });
@@ -100,7 +100,7 @@ describe('toProviderMessages', () => {
         ],
       },
     ];
-    expect(toProviderMessages(messages, true, 'm')).toEqual([
+    expect(toProviderMessages(messages, true)).toEqual([
       {
         role: Role.user,
         content: [
@@ -111,13 +111,22 @@ describe('toProviderMessages', () => {
     ]);
   });
 
-  test('a non-multimodal model rejects images with a readable error', () => {
+  test('a non-multimodal model omits image parts instead of failing the request', () => {
     const messages: MessagesArray = [
-      { role: Role.user, content: [{ type: 'image', image: IMAGE }] },
+      {
+        role: Role.user,
+        content: [
+          { type: 'text', text: 'what is in this image?' },
+          { type: 'image', image: IMAGE },
+        ],
+      },
     ];
-    expect(() => toProviderMessages(messages, false, 'text-only-model')).toThrow(
-      /text-only-model does not support image input/,
-    );
+    // Dropping rather than throwing: history legitimately carries images (a
+    // resumed session, a mid-session model switch) and failing the whole
+    // request would leave the user stuck on every following turn too.
+    expect(toProviderMessages(messages, false)).toEqual([
+      { role: Role.user, content: [{ type: 'text', text: 'what is in this image?' }] },
+    ]);
   });
 
   test('non-user messages are never rewritten, even with array content', () => {
@@ -125,7 +134,7 @@ describe('toProviderMessages', () => {
       { role: Role.system, content: 'sys' },
       { role: Role.user, content: [{ type: 'image', image: IMAGE }] },
     ] as MessagesArray;
-    const converted = toProviderMessages(messages, true, 'm') as unknown[];
+    const converted = toProviderMessages(messages, true) as unknown[];
     expect(converted[0]).toEqual({ role: Role.system, content: 'sys' });
   });
 });
@@ -359,27 +368,27 @@ describe('a request body that cannot be built', () => {
     { role: Role.user, content: [{ type: 'image', image: 'data:image/png;base64,AAA=' }] },
   ];
 
-  test('an image sent to a text-only model returns a structured permanent error', async () => {
-    // Regression: `buildRequestBody` used to be evaluated while building the
-    // axios options, outside `_attempt`'s try, so this throw escaped the
-    // client entirely and surfaced as an unhandled rejection that killed the
-    // agent with "BabyPanda stopped unexpectedly".
-    const client = new BabyPandaClient(
-      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
-      'test-session',
-    );
-    const result = await client.chatCompletion(
-      IMAGE_MESSAGES,
-      'nvidia/nemotron-3-ultra-550b-a55b',
-      ProvidersEnum.Nvidia,
-      ReasoningEffort.high,
-    );
-    expect(result.systemError).toBe(true);
-    expect(result.permanent).toBe(true);
-    expect(String(result.error)).toBe(
-      'Model nvidia/nemotron-3-ultra-550b-a55b does not support image input. ' +
-        'Remove the image or switch to a multimodal model.',
-    );
+  test('an image sent to a text-only model is omitted, not an error', async () => {
+    // The client no longer refuses the request: it drops the image part and
+    // lets the agent tell the user. Refusing would leave a session whose
+    // history holds an image stuck on every following turn.
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      const result = await clientFor(baseUrl).chatCompletion(
+        IMAGE_MESSAGES,
+        'nvidia/nemotron-3-ultra-550b-a55b',
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBeFalsy();
+      const messages = body.messages as { content: unknown }[];
+      expect(messages[0]?.content).toEqual([]);
+    } finally {
+      server.stop();
+    }
   });
 
   test('an unknown model id is permanent too, not a crash', async () => {

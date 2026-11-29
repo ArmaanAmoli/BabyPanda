@@ -59,14 +59,19 @@ export type ProviderMessagesArray = (
  * Internally (WebSocket + DB) an image part is `{type:'image', image}` with a
  * data URL; OpenAI-compatible endpoints, NVIDIA's included, expect
  * `{type:'image_url', image_url:{url}}`. Text-only messages pass through
- * untouched. A model whose details do not mark it multimodal cannot receive
- * image parts at all, which is rejected here with a readable error rather
- * than left to the provider's own (often opaque) rejection.
+ * untouched.
+ *
+ * A model whose details do not mark it multimodal cannot receive image parts.
+ * They are dropped from the outgoing request rather than failing it: history
+ * legitimately carries images (a session resumed after a multimodal model, or
+ * a mid-session switch), and rejecting the whole request would leave the user
+ * stuck on every following turn too. The in-memory history is left untouched,
+ * so switching back to a multimodal model still sends them. The agent warns
+ * when this happens -- see `countImageParts` in agent.ts.
  */
 export function toProviderMessages(
   messages: MessagesArray,
   multimodal: boolean,
-  model: string,
 ): ProviderMessagesArray {
   return messages.map((message): ProviderMessagesArray[number] => {
     if (message.role !== Role.user) return message;
@@ -74,15 +79,15 @@ export function toProviderMessages(
       return { role: Role.user, content: message.content };
     }
 
-    const parts: ProviderContentPart[] = message.content.map((part) => {
-      if (part.type === 'text') return { type: 'text', text: part.text };
-      if (!multimodal) {
-        throw new Error(
-          `Model ${model} does not support image input. Remove the image or switch to a multimodal model.`,
-        );
+    const parts: ProviderContentPart[] = [];
+    for (const part of message.content) {
+      if (part.type === 'text') {
+        parts.push({ type: 'text', text: part.text });
+      } else if (multimodal) {
+        parts.push({ type: 'image_url', image_url: { url: part.image } });
       }
-      return { type: 'image_url', image_url: { url: part.image } };
-    });
+      // else: an image part for a text-only model -- omitted, see above.
+    }
 
     return { role: Role.user, content: parts };
   });
@@ -112,7 +117,7 @@ function buildRequestBody(
     // (the live loop holds rich tool records — success, before, stats, ... —
     // and some endpoints reject messages with extra keys), then image parts
     // are converted to the provider's image_url shape.
-    messages: toProviderMessages(toApiMessages(messages), modelDetails.multimodal, model),
+    messages: toProviderMessages(toApiMessages(messages), modelDetails.multimodal),
     tools: requestTools,
     // Per-model budget. Reasoning tokens count against `max_tokens` on every
     // model here, so this ceiling has to cover the trace, the answer and the
