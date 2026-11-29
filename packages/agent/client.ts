@@ -419,12 +419,16 @@ function getHeaderValue(headers: AxiosResponse['headers'], name: string): string
   return typeof value === 'string' ? value : undefined;
 }
 
-/** `Retry-After` header as milliseconds; supports delta-seconds and HTTP-date. */
+/** `Retry-After` header converted to milliseconds; supports delta-seconds and HTTP-date. */
 function retryAfterDelayMs(headers: AxiosResponse['headers']): number | undefined {
   const raw = getHeaderValue(headers, 'retry-after');
   if (raw == null) return undefined;
-  const seconds = Number(raw);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1_000;
+  // delta-seconds form (RFC 9110): `Retry-After: 120` means 120 seconds
+  const deltaSeconds = Number(raw);
+  if (Number.isFinite(deltaSeconds) && deltaSeconds >= 0) {
+    return deltaSeconds * 1_000; // seconds -> milliseconds
+  }
+  // HTTP-date form: an absolute point in time
   const at = Date.parse(raw);
   if (!Number.isNaN(at)) return Math.max(0, at - Date.now());
   return undefined;
