@@ -80,14 +80,17 @@ let opened: string[] = [];
 let started = 0;
 let quit = 0;
 
-function Harness(props: {loadError?: string | null}) {
+function Harness(props: {
+	loadError?: string | null;
+	sessions: SessionSummary[];
+}) {
 	const context = useStdin() as unknown as {
 		internal_eventEmitter: EventEmitter;
 	};
 	emitter = context.internal_eventEmitter;
 	return (
 		<SessionPicker
-			sessions={SESSIONS}
+			sessions={props.sessions}
 			loadError={props.loadError ?? null}
 			onOpen={id => {
 				opened.push(id);
@@ -102,7 +105,10 @@ function Harness(props: {loadError?: string | null}) {
 	);
 }
 
-async function renderPicker({loadError}: {loadError?: string | null} = {}) {
+async function renderPicker({
+	loadError,
+	sessions = SESSIONS,
+}: {loadError?: string | null; sessions?: SessionSummary[]} = {}) {
 	emitter = undefined;
 	opened = [];
 	started = 0;
@@ -116,7 +122,7 @@ async function renderPicker({loadError}: {loadError?: string | null} = {}) {
 
 	const instance = inkRender(
 		<TerminalProvider>
-			<Harness loadError={loadError} />
+			<Harness loadError={loadError} sessions={sessions} />
 		</TerminalProvider>,
 		{
 			stdout: stdout as unknown as NodeJS.WriteStream,
@@ -287,6 +293,27 @@ describe('session picker', () => {
 		});
 
 		expect(rows().some(line => line.includes('database is locked'))).toBe(true);
+
+		instance.unmount();
+	});
+
+	test('a list taller than the terminal keeps the hint line on screen', async () => {
+		// Thirty sessions in a 24-row terminal: the window has to stop short
+		// of the footer rather than push it off the bottom.
+		const many = Array.from({length: 30}, (_unused, index) =>
+			session(
+				`01SESSION${String(index).padStart(3, '0')}000000000000`,
+				`session-${index}`,
+			),
+		);
+		const {instance, rows} = await renderPicker({sessions: many});
+		const lines = rows();
+
+		expect(lines.length).toBeLessThanOrEqual(24);
+		expect(lines.at(-1)).toContain('esc quit');
+		// the window is the terminal height less the header, the search row,
+		// the two gaps and the footer
+		expect(lines.filter(line => line.includes('01SESSION'))).toHaveLength(19);
 
 		instance.unmount();
 	});

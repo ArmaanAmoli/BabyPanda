@@ -37,8 +37,12 @@ import {resolvePickerAction} from '../utils/sessionPickerKeys';
  * exist yet.
  */
 
-/** Rows the chrome around the list occupies: header, search, gap, footer. */
-const CHROME_ROWS = 4;
+/**
+ * Rows the chrome around the list occupies: the header, the search row, the gap
+ * under it, the gap above the footer and the footer itself. The list budget is
+ * what is left, so the hint line is never the thing that falls off the bottom.
+ */
+const CHROME_ROWS = 5;
 
 const FOOTER_HINTS = '↑↓ move · enter open · N new · ctrl+l clear · esc quit';
 
@@ -53,8 +57,11 @@ export interface SessionPickerProps {
 	onOpen: (sessionId: string) => void | Promise<void>;
 	/** Starts a fresh session, exactly as a bare `babypanda` always did. */
 	onNewSession: () => void | Promise<void>;
-	/** Leaves without opening anything. */
-	onQuit: () => void;
+	/**
+	 * Called before the screen is left for good. The picker exits the process
+	 * itself, so a host that has nothing to clean up can leave this out.
+	 */
+	onQuit?: () => void;
 }
 
 export function SessionPicker({
@@ -147,7 +154,7 @@ export function SessionPicker({
 
 		switch (action.kind) {
 			case 'quit':
-				onQuit();
+				onQuit?.();
 				exit();
 				return;
 			case 'move':
