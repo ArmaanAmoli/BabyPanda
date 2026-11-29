@@ -44,7 +44,8 @@ import {resolvePickerAction} from '../utils/sessionPickerKeys';
  */
 const CHROME_ROWS = 5;
 
-const FOOTER_HINTS = '↑↓ move · enter open · N new · ctrl+l clear · esc quit';
+const FOOTER_HINTS =
+	'↑↓ move · enter open · ctrl+n new · ctrl+l clear · esc quit';
 
 const SEARCH_PLACEHOLDER = 'Search sessions by name…';
 

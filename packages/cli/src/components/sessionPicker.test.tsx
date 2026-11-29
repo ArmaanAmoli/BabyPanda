@@ -152,6 +152,7 @@ const DOWN = '\u001b[B';
 const ENTER = '\r';
 const ESCAPE = '\u001b';
 const CTRL_L = '\u000c';
+const CTRL_N = '\u000e';
 
 // eslint-disable-next-line no-control-regex
 const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g;
@@ -164,7 +165,7 @@ describe('session picker', () => {
 		expect(lines[0]).toContain('Sessions in');
 		expect(lines[0]).toContain('3 of 3 sessions');
 		expect(lines.at(-1)).toContain('enter open');
-		expect(lines.at(-1)).toContain('N new');
+		expect(lines.at(-1)).toContain('ctrl+n new');
 
 		instance.unmount();
 	});
@@ -248,22 +249,22 @@ describe('session picker', () => {
 		instance.unmount();
 	});
 
-	test('shift+N starts a new session and says so while it runs', async () => {
+	test('ctrl+N starts a new session and says so while it runs', async () => {
 		const {instance, rows, emit} = await renderPicker();
 
-		emit('N');
+		emit(CTRL_N);
 		await waitFor(() => started === 1, 'new session requested');
 		expect(rows().some(line => line.includes('Starting session'))).toBe(true);
 		// The list is replaced while the request is in flight, so a second
 		// keystroke cannot start two sessions.
-		emit('N');
+		emit(CTRL_N);
 		await sleep(50);
 		expect(started).toBe(1);
 
 		instance.unmount();
 	});
 
-	test('a lowercase n is search text, not the new-session key', async () => {
+	test('both cases of n are search text, not the new-session key', async () => {
 		const {instance, rows, emit} = await renderPicker();
 
 		emit('n');
@@ -272,6 +273,15 @@ describe('session picker', () => {
 		expect(started).toBe(0);
 		// 'untitled-2' and 'fix-login-bug' both carry an n
 		expect(rows()[0]).toContain('2 of 3 sessions');
+
+		// The capital N lands in the field too, so the query is now "nN" and
+		// nothing matches it.
+		emit('N');
+		await sleep(100);
+
+		expect(started).toBe(0);
+		expect(rows()[0]).toContain('0 of 3 sessions');
+		expect(rows()[1]).toContain('nN');
 
 		instance.unmount();
 	});

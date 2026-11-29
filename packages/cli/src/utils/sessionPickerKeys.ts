@@ -40,16 +40,9 @@ export function resolvePickerAction(
 	if (key.ctrl && input === 'c') return {kind: 'quit'};
 	if (key.escape) return {kind: 'quit'};
 	if (key.ctrl && input === 'l') return {kind: 'clear-search'};
-
-	// Shift+N is the "new session" key. A terminal that reports the shifted
-	// character as the unshifted one plus the shift flag is covered too.
-	if (
-		!key.ctrl &&
-		!key.meta &&
-		(input === 'N' || (input === 'n' && key.shift))
-	) {
-		return {kind: 'new-session'};
-	}
+	// Ctrl+N rather than N: a search field owns every printable character, and
+	// a capital N is a perfectly reasonable thing to look for.
+	if (key.ctrl && input === 'n') return {kind: 'new-session'};
 
 	if (key.upArrow) return {kind: 'move', delta: -1};
 	if (key.downArrow) return {kind: 'move', delta: 1};

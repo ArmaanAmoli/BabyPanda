@@ -30,27 +30,28 @@ function key(overrides: Partial<Key> = {}): Key {
 }
 
 describe('resolvePickerAction', () => {
-	test('shift+N starts a new session', () => {
-		expect(resolvePickerAction('N', key({shift: true}))).toEqual({
+	test('ctrl+N starts a new session', () => {
+		expect(resolvePickerAction('n', key({ctrl: true}))).toEqual({
 			kind: 'new-session',
 		});
 	});
 
-	test('a lowercase n is search text', () => {
+	test('both cases of n are search text', () => {
 		expect(resolvePickerAction('n', key())).toEqual({
 			kind: 'edit',
 			edit: {kind: 'insert', text: 'n'},
 		});
-	});
-
-	test('a terminal that reports the unshifted character still means new session', () => {
-		expect(resolvePickerAction('n', key({shift: true}))).toEqual({
-			kind: 'new-session',
+		expect(resolvePickerAction('N', key({shift: true}))).toEqual({
+			kind: 'edit',
+			edit: {kind: 'insert', text: 'N'},
 		});
 	});
 
-	test('ctrl+N is not the new-session key', () => {
-		expect(resolvePickerAction('N', key({ctrl: true}))).toBeNull();
+	test('a shifted n is never the new-session key', () => {
+		expect(resolvePickerAction('n', key({shift: true}))).toEqual({
+			kind: 'edit',
+			edit: {kind: 'insert', text: 'n'},
+		});
 	});
 
 	test('arrows move the highlight', () => {
