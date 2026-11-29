@@ -4,9 +4,11 @@ export const COMMAND_NAME = 'babypanda';
 export const USAGE = `BabyPanda - terminal coding agent
 
 Usage:
-  ${COMMAND_NAME}                        start a new session in this directory
+  ${COMMAND_NAME}                        pick a session in this directory, or start a new one
+  ${COMMAND_NAME} new                    start a new session without picking one
   ${COMMAND_NAME} <session-id>           open an existing session
   ${COMMAND_NAME} open <session-id>      open an existing session (explicit form)
+  ${COMMAND_NAME} open                   pick a session in this directory
   ${COMMAND_NAME} list                   list the sessions in this directory
   ${COMMAND_NAME} delete <session-id>... delete sessions in this directory
   ${COMMAND_NAME} install                register ${COMMAND_NAME} on this computer
