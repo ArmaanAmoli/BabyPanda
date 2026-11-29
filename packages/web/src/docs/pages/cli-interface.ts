@@ -81,6 +81,12 @@ const page: DocPage = {
       kind: 'p',
       text: '`Ctrl+O` reads a clipboard image and inserts it as a one-row chip such as `[🖼 image-1.png · 1920×1080 · 1.2 MB]`. The reader is Linux/WSL-only and tries `wl-paste`, then `xclip`, then `powershell.exe` through WSL interop. Submitting sends the message as text plus image parts; nothing is written to disk.',
     },
+    {
+      kind: 'callout',
+      variant: 'note',
+      title: 'Images need a multimodal model',
+      text: 'A message carrying an image is refused before it is stored when the active model is text-only, and you are told which model rejected it — switch with `/model` and resend. Images already in the context (a session resumed after a multimodal model, or a mid-session `/model` switch) are dropped from the request instead of failing it, and the omission is reported so an answer that ignores them is never mistaken for the model having looked. Your history keeps them, so switching back to a multimodal model sends them again.',
+    },
   ],
 };
 
