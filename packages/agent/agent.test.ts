@@ -154,7 +154,11 @@ describe('images and a model that cannot take them', () => {
     const client = stubClient(agent);
 
     const errors: string[] = [];
+    let ended = false;
     agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+    agent.on('end', () => {
+      ended = true;
+    });
 
     await agent.message(IMAGE_MESSAGE);
 
@@ -165,6 +169,49 @@ describe('images and a model that cannot take them', () => {
     expect(errorText).toContain(TEXT_ONLY);
     expect(errorText).toContain('does not support image input');
     expect(errorText).toContain('switch to a multimodal model');
+    // The turn is ended, so the CLI clears its "responding" spinner. Without
+    // this the refusal left the spinner running forever with no reply coming.
+    expect(ended).toBe(true);
+  });
+
+  test('a refusal during a running turn does not end that turn', async () => {
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-ingest-busy',
+    );
+    await agent.setModel(TEXT_ONLY, ProvidersEnum.Nvidia);
+
+    // A first turn that is still in flight when the image message arrives.
+    let releaseFirstTurn: (() => void) | undefined;
+    const firstTurnStarted = new Promise<void>((resolve) => {
+      releaseFirstTurn = resolve;
+    });
+    let chatCalls = 0;
+    agent.client.chatCompletion = (async () => {
+      chatCalls += 1;
+      releaseFirstTurn?.();
+      await firstTurnStarted;
+      return { response: { data: goodReply() }, systemError: false };
+    }) as unknown as typeof agent.client.chatCompletion;
+
+    const errors: string[] = [];
+    let ended = false;
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+    agent.on('end', () => {
+      ended = true;
+    });
+
+    const running = agent.message({ role: Role.user, content: 'first' });
+    await firstTurnStarted;
+    // The agent is mid-turn, so the spinner belongs to that turn.
+    await agent.message(IMAGE_MESSAGE);
+
+    expect(errors.join('')).toContain('does not support image input');
+    expect(ended).toBe(false);
+    expect(chatCalls).toBe(1);
+
+    releaseFirstTurn?.();
+    await running;
   });
 
   test('the same image is accepted once a multimodal model is selected', async () => {
