@@ -37,9 +37,12 @@ function buildColumns(now: number): Column[] {
 			value: session => formatCreatedAt(session.createdAt),
 		},
 		{
-			header: 'AGE',
+			header: 'LAST ACTIVE',
 			align: 'left',
-			value: session => formatAge(session.createdAt, now),
+			// A session with no recorded activity falls back to its creation
+			// time, so the column never prints an empty cell.
+			value: session =>
+				formatAge(session.lastActiveAt ?? session.createdAt, now),
 		},
 	];
 }

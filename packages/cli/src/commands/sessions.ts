@@ -22,6 +22,14 @@ export interface SessionSummary {
 	tokensInContextWindow: number;
 	/** Human-facing label, unique inside the project directory. */
 	name: string;
+	/**
+	 * When the session was last used: opened, or received a message.
+	 *
+	 * Never null in practice — the migration backfills it with `createdAt` and
+	 * every write sets it — but the column is nullable, so a row an older
+	 * process inserted after the backfill would still read as null.
+	 */
+	lastActiveAt: number | null;
 }
 
 /** Directory a session belongs to. `createSession` stores `process.cwd()`. */
@@ -75,6 +83,19 @@ export function formatCreatedAt(createdAt: number): string {
 	return (
 		`${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}` +
 		` ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+	);
+}
+
+/**
+ * Orders sessions most-recently-active first.
+ *
+ * A session with no recorded activity sorts by its creation time instead, so a
+ * row an older process wrote still lands in a sensible place rather than at the
+ * very bottom.
+ */
+export function sortByLastActive(sessions: SessionSummary[]): SessionSummary[] {
+	return [...sessions].sort(
+		(a, b) => (b.lastActiveAt ?? b.createdAt) - (a.lastActiveAt ?? a.createdAt),
 	);
 }
 
