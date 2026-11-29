@@ -1,5 +1,6 @@
 import axios, { type AxiosResponse } from 'axios';
 import { setTimeout } from 'node:timers/promises';
+import { Readable } from 'node:stream';
 // import type { Message } from '@baby-panda/types';
 import {
   Role,
@@ -131,6 +132,22 @@ interface ChatCompletionArgs {
   systemError?: boolean;
   error?: unknown;
 }
+
+/** Suffix of the chat-completions endpoint the status route is derived from. */
+const CHAT_COMPLETIONS_SUFFIX = '/chat/completions';
+/** First wait before polling a queued invocation's status route. */
+const STATUS_POLL_INITIAL_DELAY_MS = 2_000;
+/** Upper bound for the exponential backoff between status polls. */
+const STATUS_POLL_MAX_DELAY_MS = 15_000;
+/** Overall deadline for polling one queued invocation; matches the axios timeout. */
+const STATUS_POLL_DEADLINE_MS = 600_000;
+
+/** Outcome of trying to resolve a queued (HTTP 202) response. */
+type QueuedResolution =
+  | { kind: 'resolved'; response: AxiosResponse }
+  | { kind: 'poll-unavailable' }
+  | { kind: 'failed'; error: string };
+
 class BabyPandaClient {
   url: string;
   apikey: string;
@@ -142,6 +159,16 @@ class BabyPandaClient {
    * result cannot be fetched. Public so tests can shrink it.
    */
   queuedRetryDelayMs = 5_000;
+  /**
+   * Cached verdict on whether `GET /v1/status/{requestId}` is routed on this
+   * endpoint (the hosted NVIDIA gateway answers a router-level 404 with a
+   * text/plain body). Null until the first queued request probes it.
+   */
+  private statusRouteAvailable: boolean | null = null;
+  /** Polling pacing for queued invocations; public so tests can shrink it. */
+  statusPollInitialDelayMs = STATUS_POLL_INITIAL_DELAY_MS;
+  statusPollMaxDelayMs = STATUS_POLL_MAX_DELAY_MS;
+  statusPollDeadlineMs = STATUS_POLL_DEADLINE_MS;
   private options = {};
   constructor({ url, apikey }: UrlApi, sessionId: string) {
     this.url = url;
@@ -188,10 +215,18 @@ class BabyPandaClient {
       if (response.status === 202) {
         // HTTP 202 means "accepted, result pending" (NVIDIA NIM queue): the
         // body is `{}` and must never be treated as a streamed reply, or the
-        // agent classifies it as an empty reply and loops forever. With no
-        // way to fetch the queued result, re-POST the original body -- but
-        // bounded by the retry budget exactly like a 429, never unbounded.
+        // agent classifies it as an empty reply and loops forever.
         response.data?.destroy?.();
+        const resolution = await this.resolveQueuedResponse(response);
+        if (resolution.kind === 'resolved') {
+          return { response: resolution.response, systemError: false };
+        }
+        if (resolution.kind === 'failed') {
+          return { systemError: true, error: resolution.error };
+        }
+        // Polling unavailable: the only way to obtain an answer is to
+        // re-POST the original body -- bounded by the retry budget exactly
+        // like a 429, never unbounded.
         await setTimeout(retryAfterDelayMs(response.headers) ?? this.queuedRetryDelayMs);
         return await this.retryOrGiveUp(
           messages,
@@ -276,6 +311,98 @@ class BabyPandaClient {
     return { systemError: true, error };
   }
 
+  /**
+   * Derives the documented poll URL for a queued request:
+   * `.../v1/chat/completions` -> `.../v1/status/{requestId}`.
+   * Returns null when the endpoint is not a chat-completions endpoint, in
+   * which case polling is skipped.
+   */
+  private deriveStatusUrl(requestId: string): string | null {
+    if (!this.url.endsWith(CHAT_COMPLETIONS_SUFFIX)) return null;
+    const base = this.url.slice(0, this.url.length - CHAT_COMPLETIONS_SUFFIX.length);
+    return `${base}/status/${encodeURIComponent(requestId)}`;
+  }
+
+  /**
+   * Resolves a queued (HTTP 202) response by polling the documented status
+   * route until the invocation is fulfilled (200), fails (422/500), or the
+   * deadline passes. The first poll doubles as a capability probe: a
+   * router-level 404 (text/plain body, e.g. Go's "404 page not found") means
+   * the route is not deployed on this gateway, and the verdict is cached for
+   * the lifetime of this client.
+   *
+   * A fulfilled 200 with a JSON body is normalized into SSE chunks so the
+   * agent's existing stream reader works unchanged; a 200 that is already
+   * `text/event-stream` is passed through as-is.
+   */
+  private async resolveQueuedResponse(response: AxiosResponse): Promise<QueuedResolution> {
+    const requestId = getHeaderValue(response.headers, 'nvcf-reqid');
+    const nvcfStatus = getHeaderValue(response.headers, 'nvcf-status') ?? 'unknown';
+    const statusUrl = requestId != null ? this.deriveStatusUrl(requestId) : null;
+    if (statusUrl == null || this.statusRouteAvailable === false) {
+      return { kind: 'poll-unavailable' };
+    }
+    const deadline = Date.now() + this.statusPollDeadlineMs;
+    let delayMs = this.statusPollInitialDelayMs;
+    while (Date.now() < deadline) {
+      await setTimeout(delayMs);
+      delayMs = Math.min(this.statusPollMaxDelayMs, delayMs * 2);
+      let poll: AxiosResponse;
+      try {
+        poll = await axios({
+          method: 'GET',
+          url: statusUrl,
+          responseType: 'stream',
+          timeout: this.statusPollDeadlineMs,
+          // 202 (still pending), 422 and 500 (invocation errored) are
+          // expected poll outcomes, not axios errors.
+          validateStatus: () => true,
+          headers: {
+            authorization: this.token,
+            accept: 'application/json, text/event-stream',
+          },
+        });
+      } catch (err) {
+        // A failed poll request (reset, timeout) is transient: keep polling
+        // until the overall deadline.
+        if (axios.isAxiosError(err)) err.response?.data?.destroy?.();
+        continue;
+      }
+      const contentType = getHeaderValue(poll.headers, 'content-type') ?? '';
+      if (poll.status === 404 && contentType.startsWith('text/plain')) {
+        // Router-level miss: the status route never reaches the NIM worker.
+        this.statusRouteAvailable = false;
+        return { kind: 'poll-unavailable' };
+      }
+      this.statusRouteAvailable = true;
+      if (poll.status === 202) continue; // still queued
+      if (poll.status === 200) {
+        if (contentType.includes('text/event-stream')) {
+          return { kind: 'resolved', response: poll };
+        }
+        const body = await streamToString(poll.data);
+        try {
+          return { kind: 'resolved', response: chatCompletionToSseResponse(poll, body) };
+        } catch {
+          return {
+            kind: 'failed',
+            error: `queued request ${requestId} (nvcf-status: ${nvcfStatus}) returned an unparseable body: ${body.slice(0, 500)}`,
+          };
+        }
+      }
+      // 422/500 (or anything else): the queued invocation ended with an error.
+      const body = await streamToString(poll.data);
+      return {
+        kind: 'failed',
+        error: `queued request ${requestId} (nvcf-status: ${nvcfStatus}) ended with HTTP ${poll.status}: ${body.slice(0, 500)}`,
+      };
+    }
+    return {
+      kind: 'failed',
+      error: `queued request ${requestId} (nvcf-status: ${nvcfStatus}) was still pending after ${this.statusPollDeadlineMs / 1000}s of polling`,
+    };
+  }
+
   async chatCompletion(
     messages: MessagesArray,
     model: string,
@@ -285,7 +412,6 @@ class BabyPandaClient {
   ): Promise<ChatCompletionArgs> {
     return await this._attempt(messages, model, provider, reasoningEffort, false, 0, requestTools);
   }
-
 }
 
 function getHeaderValue(headers: AxiosResponse['headers'], name: string): string | undefined {
@@ -314,8 +440,49 @@ function queuedErrorMessage(response: AxiosResponse): string {
   const status = getHeaderValue(response.headers, 'nvcf-status') ?? 'unknown';
   return (
     `request was accepted and queued by the provider (nvcf-reqid: ${requestId}, nvcf-status: ${status}) ` +
-    'but the result could not be retrieved; retry the request later.'
+    'but the result could not be retrieved because GET /v1/status/{requestId} is not routed on this endpoint. ' +
+    'Retry the request later.'
   );
+}
+
+/** Reads a response body stream (or plain value) into a single string. */
+async function streamToString(data: unknown): Promise<string> {
+  if (typeof data === 'string') return data;
+  if (!isReadableResponse(data)) return data == null ? '' : JSON.stringify(data);
+  return await new Promise<string>((resolve) => {
+    const chunks: Buffer[] = [];
+    data.on('data', (chunk: Buffer | string) => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    data.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
+    data.on('error', () => resolve(Buffer.concat(chunks).toString('utf-8')));
+  });
+}
+
+/**
+ * Normalizes a non-streaming `ChatCompletionResponse` (the body a fulfilled
+ * queued request returns) into SSE chunks: one `data:` line carrying
+ * `choices[0].message` as a `delta` (content / reasoning_content /
+ * tool_calls) plus `finish_reason` and `usage`, then `data: [DONE]`. The
+ * agent's existing stream reader consumes the result unchanged.
+ */
+function chatCompletionToSseResponse(response: AxiosResponse, body: string): AxiosResponse {
+  const completion = JSON.parse(body) as {
+    choices?: { message?: Record<string, unknown>; finish_reason?: string | null }[];
+    usage?: Record<string, unknown>;
+  };
+  const choice = completion.choices?.[0] ?? {};
+  const message = choice.message ?? {};
+  const delta: Record<string, unknown> = {};
+  if (message.content !== undefined) delta.content = message.content;
+  if (message.reasoning_content !== undefined) delta.reasoning_content = message.reasoning_content;
+  if (Array.isArray(message.tool_calls)) delta.tool_calls = message.tool_calls;
+  const chunk = {
+    choices: [{ delta, finish_reason: choice.finish_reason ?? null }],
+    ...(completion.usage !== undefined ? { usage: completion.usage } : {}),
+  };
+  const sse = `data: ${JSON.stringify(chunk)}\ndata: [DONE]\n`;
+  return { ...response, data: Readable.from([sse]) };
 }
 
 const getErrorDetails = async (error: unknown) => {
@@ -337,22 +504,7 @@ const getErrorDetails = async (error: unknown) => {
 const getResponseBody = async (error: import('axios').AxiosError): Promise<string> => {
   const response = error.response;
   if (!response) return error.message;
-
-  const data = response.data as unknown;
-  if (!isReadableResponse(data)) {
-    return JSON.stringify(data);
-  }
-
-  return new Promise<string>((resolve) => {
-    const chunks: Buffer[] = [];
-    data.on('data', (chunk: Buffer | string) => {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    });
-    data.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
-    data.on('error', (streamError: unknown) =>
-      resolve(`Unable to read error response: ${String(streamError)}`),
-    );
-  });
+  return await streamToString(response.data);
 };
 
 function isReadableResponse(value: unknown): value is {
