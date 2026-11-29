@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from 'bun:test';
 import { Readable } from 'node:stream';
-import { ContentType, Role } from '@baby-panda/types';
+import { ContentType, Role, type MessagesArray } from '@baby-panda/types';
+import { ProvidersEnum } from './config/models';
 
 // The agent module graph opens a real SQLite database at import time through
 // @baby-panda/db, so the module is mocked before the agent is imported. No
@@ -73,24 +74,18 @@ describe('agent loop with an empty (non-SSE) reply stream', () => {
 });
 
 describe('agent loop with a permanent request failure', () => {
-  test('an image sent to a text-only model is reported, not crashed on', async () => {
+  test('a permanent failure is reported once, not retried', async () => {
     // Regression: `buildRequestBody` used to be evaluated outside `_attempt`'s
-    // try, so this error escaped the client as an unhandled rejection and
-    // killed the session with "BabyPanda stopped unexpectedly".
+    // try, so a validation error escaped the client as an unhandled rejection
+    // and killed the session with "BabyPanda stopped unexpectedly".
     const agent = new BabyPandaAgent(
       { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
-      'test-session-image',
+      'test-session-permanent',
     );
     let chatCalls = 0;
     agent.client.chatCompletion = (async () => {
       chatCalls += 1;
-      return {
-        systemError: true,
-        permanent: true,
-        error:
-          'Model nvidia/nemotron-3-ultra-550b-a55b does not support image input. ' +
-          'Remove the image or switch to a multimodal model.',
-      };
+      return { systemError: true, permanent: true, error: 'Unknown model "nvidia/nope"' };
     }) as unknown as typeof agent.client.chatCompletion;
 
     const contents: string[] = [];
@@ -102,18 +97,125 @@ describe('agent loop with a permanent request failure', () => {
       ended = true;
     });
 
-    await agent.message({
-      role: Role.user,
-      content: [{ type: 'image', image: 'data:image/png;base64,AAA=' }],
-    });
+    await agent.message({ role: Role.user, content: 'hi' });
 
     // Reported once, immediately: a deterministic failure must not burn the
     // retry budget on identical attempts.
     expect(chatCalls).toBe(1);
     expect(ended).toBe(true);
     expect(contents.join('')).toBe('');
+    expect(errors.join('')).toContain('Unknown model');
+  });
+});
+
+describe('images and a model that cannot take them', () => {
+  const IMAGE_MESSAGE = {
+    role: Role.user as const,
+    content: [{ type: 'image' as const, image: 'data:image/png;base64,AAA=' }],
+  };
+  /** A text-only model, so images are not accepted. */
+  const TEXT_ONLY = 'nvidia/nemotron-3-ultra-550b-a55b';
+  /** A multimodal model, so images are accepted. */
+  const MULTIMODAL = 'minimaxai/minimax-m3.1-flash';
+
+  /** A minimal SSE reply the agent accepts as a completed turn. */
+  function goodReply() {
+    return Readable.from([
+      'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+  }
+
+  /** Stubs the client so one request returns a complete reply. */
+  function stubClient(agent: InstanceType<typeof BabyPandaAgent>) {
+    let chatCalls = 0;
+    let sentMessages: unknown = null;
+    agent.client.chatCompletion = (async (messages: unknown) => {
+      chatCalls += 1;
+      sentMessages = messages;
+      return { response: { data: goodReply() }, systemError: false };
+    }) as unknown as typeof agent.client.chatCompletion;
+    return {
+      get calls() {
+        return chatCalls;
+      },
+      get sentMessages() {
+        return sentMessages;
+      },
+    };
+  }
+
+  test('an image is refused up front on a text-only model, and nothing is stored', async () => {
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-ingest',
+    );
+    await agent.setModel(TEXT_ONLY, ProvidersEnum.Nvidia);
+    const client = stubClient(agent);
+
+    const errors: string[] = [];
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+
+    await agent.message(IMAGE_MESSAGE);
+
+    // The message never reaches the loop: no request is made and nothing is
+    // queued for the next turn, so the session stays clean.
+    expect(client.calls).toBe(0);
     const errorText = errors.join('');
+    expect(errorText).toContain(TEXT_ONLY);
     expect(errorText).toContain('does not support image input');
     expect(errorText).toContain('switch to a multimodal model');
+  });
+
+  test('the same image is accepted once a multimodal model is selected', async () => {
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-ingest-ok',
+    );
+    await agent.setModel(MULTIMODAL, ProvidersEnum.Nvidia);
+    const client = stubClient(agent);
+
+    const errors: string[] = [];
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+
+    await agent.message(IMAGE_MESSAGE);
+
+    expect(errors.join('')).toBe('');
+    expect(client.calls).toBe(1);
+    // The image survives into the request. (Its conversion to an image_url
+    // part is the client's job and is covered in client.test.ts.) The array is
+    // the live context, so the assistant reply is appended to it afterwards.
+    const sent = client.sentMessages as { content: unknown }[];
+    const imageMessage = sent.find((message) => Array.isArray(message.content));
+    expect(imageMessage?.content).toEqual([{ type: 'image', image: 'data:image/png;base64,AAA=' }]);
+  });
+
+  test('images already in history are omitted from the request, with a warning', async () => {
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-history',
+    );
+    await agent.setModel(TEXT_ONLY, ProvidersEnum.Nvidia);
+    // A session resumed after a multimodal model: the image is in the context
+    // but the active model is text-only.
+    (agent as unknown as { messages: MessagesArray }).messages.push(IMAGE_MESSAGE);
+    const client = stubClient(agent);
+
+    const errors: string[] = [];
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+
+    await agent.message({ role: Role.user, content: 'what colour was it?' });
+
+    // The turn still runs -- the image is dropped from the outgoing request,
+    // not from history, so switching back to a multimodal model restores it.
+    expect(client.calls).toBe(1);
+    expect(errors.join('')).toContain('omitted 1 image(s)');
+    // History is not mutated: the image is still there for the user's record
+    // and for a later switch back to a multimodal model. (Dropping it from the
+    // outgoing request is the client's job, covered in client.test.ts.)
+    const sent = client.sentMessages as { content: unknown }[];
+    expect(sent.some((message) => Array.isArray(message.content))).toBe(true);
+    const history = (agent as unknown as { messages: MessagesArray }).messages;
+    expect(history.some((message) => Array.isArray(message.content))).toBe(true);
   });
 });
