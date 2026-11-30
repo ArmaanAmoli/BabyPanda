@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test';
-import {chunkByWidth, visibleWidth} from './ansi';
+import {chunkByWidth, visibleWidth, wrapCodeLine} from './ansi';
 
 const ESC = '\u001B';
 
@@ -45,5 +45,48 @@ describe('chunkByWidth', () => {
 
 	test('an empty string still yields one chunk', () => {
 		expect(chunkByWidth('', 10)).toEqual(['']);
+	});
+});
+
+describe('wrapCodeLine', () => {
+	test('a line that fits is returned whole', () => {
+		expect(wrapCodeLine('const x = 1;', 40)).toEqual(['const x = 1;']);
+	});
+
+	test('a break lands at the last space that fits, not inside a token', () => {
+		expect(wrapCodeLine('as Token,', 5)).toEqual(['as ', 'Token', ',']);
+	});
+
+	test('leading indentation is not a place to break', () => {
+		const chunks = wrapCodeLine('        const x = 1;', 12);
+		expect(chunks[0]).not.toBe('        ');
+		expect(chunks.join('')).toBe('        const x = 1;');
+	});
+
+	test('a line with no space falls back to the exact split', () => {
+		expect(wrapCodeLine('x'.repeat(25), 10)).toEqual([
+			'xxxxxxxxxx',
+			'xxxxxxxxxx',
+			'xxxxx',
+		]);
+	});
+
+	test('every character survives', () => {
+		const source = 'const inline = block.tokens ?? [{type: text}];';
+		expect(wrapCodeLine(source, 12).join('')).toBe(source);
+	});
+
+	test('escape sequences are preserved across the break', () => {
+		const styled = `${ESC}[1mconst x = 1;${ESC}[0m`;
+		expect(wrapCodeLine(styled, 8).join('')).toBe(styled);
+	});
+
+	test('no chunk exceeds the width', () => {
+		for (const chunk of wrapCodeLine(
+			'const inline = block.tokens ?? [];',
+			10,
+		)) {
+			expect(visibleWidth(chunk)).toBeLessThanOrEqual(10);
+		}
 	});
 });

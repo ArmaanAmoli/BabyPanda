@@ -94,3 +94,65 @@ export function chunkByWidth(text: string, width: number): string[] {
 	if (chunks.length === 0) chunks.push('');
 	return chunks;
 }
+
+/**
+ * Wraps a styled code line, preferring to break at a space.
+ *
+ * Breaking "as Token" into "as To" and "ken," is what makes a wrapped code
+ * block look broken rather than merely long. A space is a free place to break
+ * — no character is dropped either way — so the last one that fits is used.
+ * A line with no space in reach, a long string literal or a URL, falls back to
+ * the character-exact split.
+ */
+export function wrapCodeLine(text: string, width: number): string[] {
+	if (width <= 0) return [text];
+	if (visibleWidth(text) <= width) return [text];
+
+	const chunks: string[] = [];
+	let remaining = text;
+
+	while (visibleWidth(remaining) > width) {
+		const spaceEnd = lastSpaceWithin(remaining, width);
+		if (spaceEnd <= 0) {
+			chunks.push(...chunkByWidth(remaining, width));
+			return chunks;
+		}
+		chunks.push(remaining.slice(0, spaceEnd));
+		remaining = remaining.slice(spaceEnd);
+	}
+
+	if (remaining.length > 0) chunks.push(remaining);
+	return chunks;
+}
+
+/**
+ * Byte index just past the last space that fits in `width`, or -1 when there
+ * is none. Leading indentation is not a break candidate: breaking there would
+ * hand back a row of nothing but the indent.
+ */
+function lastSpaceWithin(text: string, width: number): number {
+	let index = 0;
+	let used = 0;
+	let lastSpaceEnd = -1;
+	let seenContent = false;
+
+	while (index < text.length) {
+		if (isEscape(text, index)) {
+			index = escapeEnd(text, index);
+			continue;
+		}
+
+		const codePoint = text.codePointAt(index);
+		const character = String.fromCodePoint(codePoint!);
+		const characterWidth = wcwidth(character);
+		if (used + characterWidth > width) break;
+
+		used += characterWidth;
+		index += character.length;
+
+		if (character === ' ' && seenContent) lastSpaceEnd = index;
+		if (character !== ' ') seenContent = true;
+	}
+
+	return lastSpaceEnd;
+}
