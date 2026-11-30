@@ -502,6 +502,22 @@ export class BabyPandaAgent extends EventEmitter {
     return reply.content === '' && reply.reasoning_content === '' && reply.tool_calls.length === 0;
   }
 
+  /**
+   * Reports a failure the loop cannot recover from, and ends the turn.
+   *
+   * Every terminal error path goes through here so the CLI always gets both
+   * halves: the message on the error stream (rendered as a separate red
+   * message) and the `end` event that clears its "responding" spinner.
+   * Emitting only one of the two is what left users with an explanation and a
+   * spinner still turning -- or, when neither was emitted, a spinner that never
+   * stopped at all.
+   */
+  private failTurn(message: string) {
+    this.emit(ContentType.error, `\n[${message}]\n`);
+    this.emit('end');
+    this.isRunning = false;
+  }
+
   private async loop() {
     // let finalBreak: boolean = false;
     const continuePrompt: UserMessage = {
@@ -515,18 +531,12 @@ export class BabyPandaAgent extends EventEmitter {
     while (true) {
       let errorInThisIteration = false;
       if (isRetrying && retryAttempts >= MAX_REQUEST_RETRY) {
-        // Permanent failure: report it on the dedicated error stream so the
-        // CLI renders it as a separate red message (logError alone leaves the
-        // user with a stopped spinner and no explanation), then end the turn.
+        // Retrying is exhausted: report it on the dedicated error stream so the
+        // CLI renders it as a separate red message, then end the turn.
         const reason = lastIterationError ?? 'the model did not produce a usable reply';
-        this.emit(
-          ContentType.error,
-          `\n[request failed after ${MAX_REQUEST_RETRY} retries: ${reason}]\n`,
-        );
-        this.emit('end');
+        this.failTurn(`request failed after ${MAX_REQUEST_RETRY} retries: ${reason}`);
         isRetrying = false;
         retryAttempts = 0;
-        this.isRunning = false;
         break;
       }
       this.isRunning = true;
@@ -578,7 +588,10 @@ export class BabyPandaAgent extends EventEmitter {
             'compaction failed',
             err,
           );
-          this.isRunning = false;
+          // Compaction failing is terminal for this turn, and it used to be
+          // logged only: the user got no message and no `end`, so the CLI's
+          // spinner never stopped.
+          this.failTurn(`context compaction failed: ${errorToString(err)}`);
           break;
         } finally {
           const compactionDoneEvent: CompactionEventPayload = { compacting: false };
@@ -633,11 +646,9 @@ export class BabyPandaAgent extends EventEmitter {
         // Retrying it reproduces the identical error, so spending the retry
         // budget only delays the message the user needs in order to fix it.
         if (response.permanent) {
-          this.emit(ContentType.error, `\n[request failed: ${lastIterationError}]\n`);
-          this.emit('end');
+          this.failTurn(`request failed: ${lastIterationError}`);
           isRetrying = false;
           retryAttempts = 0;
-          this.isRunning = false;
           break;
         }
         this.messageQueue.push(MessageQueueEvents.errorInLastIteration);
@@ -949,7 +960,7 @@ export class BabyPandaAgent extends EventEmitter {
             } catch (err) {
               if (err! instanceof ToolError) {
                 // tool specific errors were already added.
-                const fullErrMessage = `An error occured while resolving tool call: ${err instanceof Error ? `${err.message} ${err.cause}` : err}`;
+                const fullErrMessage = `An error occurred while resolving tool call: ${err instanceof Error ? `${err.message} ${err.cause}` : err}`;
                 void logError(
                   LogType.mcp,
                   this.projectDirectoryName,
