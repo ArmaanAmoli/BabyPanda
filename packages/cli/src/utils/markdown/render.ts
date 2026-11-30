@@ -17,7 +17,7 @@ import type {Token, Tokens} from 'marked';
 import wcwidth from 'ts-wcwidth';
 import type {MarkdownAttribute, MarkdownTheme, SurfaceKind} from './theme';
 import {highlightCode} from './highlight';
-import {chunkByWidth, visibleWidth} from './ansi';
+import {visibleWidth, wrapCodeLine} from './ansi';
 
 export interface RenderMarkdownOptions {
 	/** Columns available for content, excluding any glyph the caller draws. */
@@ -36,13 +36,46 @@ interface Span {
 	readonly hardBreak?: boolean;
 }
 
+/**
+ * Columns a tab advances to.
+ *
+ * A terminal moves a tab to the next multiple of eight, which would let one
+ * indented line eat a fifth of a narrow box, so code is expanded to a tighter
+ * stop instead. The stop is the one this project formats its own code at
+ * (`.prettierrc` sets `tabWidth: 2`), so what the transcript shows is what the
+ * editor shows.
+ *
+ * `wcwidth` reports a tab as zero columns, so anything that measures a string
+ * has to see spaces rather than tabs: with the tab left in, the width maths
+ * undercounts by eight columns per tab and the band runs off the edge.
+ */
+const TAB_WIDTH = 2;
+
+/** Expands tabs to spaces at tab stops, relative to `startColumn`. */
+function expandTabs(text: string, startColumn: number): string {
+	if (!text.includes('\t')) return text;
+
+	let out = '';
+	let column = startColumn;
+	for (const character of text) {
+		if (character === '\t') {
+			const stops = TAB_WIDTH - (column % TAB_WIDTH);
+			out += ' '.repeat(stops);
+			column += stops;
+			continue;
+		}
+		out += character;
+		column += Math.max(0, wcwidth(character));
+	}
+	return out;
+}
+
 /** One character of a span, with the style it inherits. */
 interface Atom {
 	readonly ch: string;
 	readonly width: number;
 	readonly attrs: readonly MarkdownAttribute[];
 	readonly surface: SurfaceKind | null;
-	readonly breakBefore: boolean;
 	readonly hardBreak: boolean;
 }
 
@@ -172,9 +205,9 @@ export function renderMarkdown(
 	// Wrapping
 	// -----------------------------------------------------------------------
 
-	function atomsFromSpans(spans: readonly Span[]): Atom[] {
+	function atomsFromSpans(spans: readonly Span[], indent: number): Atom[] {
 		const atoms: Atom[] = [];
-		let previous = '';
+		let column = indent;
 
 		for (const span of spans) {
 			if (span.hardBreak === true) {
@@ -183,21 +216,19 @@ export function renderMarkdown(
 					width: 0,
 					attrs: span.attrs,
 					surface: span.surface,
-					breakBefore: false,
 					hardBreak: true,
 				});
 				continue;
 			}
-			for (const ch of Array.from(span.text)) {
+			for (const ch of Array.from(expandTabs(span.text, column))) {
+				column += Math.max(0, wcwidth(ch));
 				atoms.push({
 					ch,
 					width: Math.max(0, wcwidth(ch)),
 					attrs: span.attrs,
 					surface: span.surface,
-					breakBefore: previous !== '' && /\s/.test(previous) && !/\s/.test(ch),
 					hardBreak: false,
 				});
-				previous = ch;
 			}
 		}
 
@@ -241,7 +272,13 @@ export function renderMarkdown(
 	}
 
 	/**
-	 * Wraps styled text into rows, dropping the whitespace at a clean break.
+	 * Wraps styled text into rows at word boundaries.
+	 *
+	 * A line breaks at the last space that fits, never inside a word: splitting
+	 * "Paragraph" into "Paragrap" and "h" is the difference between a
+	 * transcript that reads and one that looks broken. A word wider than a
+	 * whole line is the one exception, and even then every character survives.
+	 *
 	 * `available` overrides the block width, which a table cell needs because
 	 * its column is narrower than the terminal.
 	 */
@@ -251,36 +288,104 @@ export function renderMarkdown(
 		availableOverride?: number,
 	): string[] {
 		const available = Math.max(1, (availableOverride ?? width) - indent);
-		const atoms = atomsFromSpans(spans);
+		const atoms = atomsFromSpans(spans, indent);
+
+		// Group the atoms into words and the whitespace between them, so the
+		// break decision is made per word rather than per character.
+		interface Chunk {
+			readonly atoms: Atom[];
+			width: number;
+			readonly whitespace: boolean;
+			readonly hardBreak: boolean;
+		}
+		const chunks: Chunk[] = [];
+		for (const atom of atoms) {
+			const whitespace = !atom.hardBreak && /\s/.test(atom.ch);
+			const previous = chunks[chunks.length - 1];
+			if (
+				previous != null &&
+				!atom.hardBreak &&
+				!previous.hardBreak &&
+				previous.whitespace === whitespace
+			) {
+				previous.atoms.push(atom);
+				previous.width += atom.width;
+				continue;
+			}
+			chunks.push({
+				atoms: [atom],
+				width: atom.width,
+				whitespace,
+				hardBreak: atom.hardBreak,
+			});
+		}
+
 		const lines: Atom[][] = [];
 		let line: Atom[] = [];
 		let used = 0;
 
 		const flush = () => {
+			// Whitespace at a break is dropped, so no row starts or ends with a
+			// space that was only ever a place to break.
+			while (line.length > 0 && /\s/.test(line[line.length - 1]!.ch))
+				line.pop();
 			lines.push(line);
 			line = [];
 			used = 0;
 		};
 
-		for (const atom of atoms) {
-			if (atom.hardBreak) {
+		for (const chunk of chunks) {
+			if (chunk.hardBreak) {
 				flush();
 				continue;
 			}
-			if (used + atom.width > available && line.length > 0) {
-				// A clean break drops the space that caused it; a mid-word
-				// break keeps every character, because dropping one would
-				// change what the text says.
-				if (atom.breakBefore) {
-					while (line.length > 0 && /\s/.test(line[line.length - 1]!.ch)) {
-						line.pop();
-					}
+
+			if (chunk.whitespace) {
+				// A space never opens a line, and one that no longer fits is
+				// simply the break itself.
+				if (line.length === 0) continue;
+				if (used + chunk.width > available) {
+					flush();
+					continue;
 				}
-				flush();
+				line.push(...chunk.atoms);
+				used += chunk.width;
+				continue;
 			}
-			line.push(atom);
-			used += atom.width;
+
+			if (used + chunk.width <= available) {
+				line.push(...chunk.atoms);
+				used += chunk.width;
+				continue;
+			}
+
+			if (line.length > 0) flush();
+
+			// The word did not fit, so it starts the next line — and if it is
+			// wider than a whole line it is broken across as many as it needs.
+			let pending = chunk.atoms;
+			while (pending.length > 0) {
+				let taken = 0;
+				let takenWidth = 0;
+				while (
+					taken < pending.length &&
+					takenWidth + pending[taken]!.width <= available
+				) {
+					takenWidth += pending[taken]!.width;
+					taken += 1;
+				}
+				// A single character wider than the line still has to be drawn.
+				if (taken === 0) {
+					taken = 1;
+					takenWidth = pending[0]!.width;
+				}
+				line.push(...pending.slice(0, taken));
+				used += takenWidth;
+				pending = pending.slice(taken);
+				if (pending.length > 0) flush();
+			}
 		}
+
 		if (line.length > 0) flush();
 		// An empty block still owes the caller one row, so a blank paragraph
 		// keeps its place in the transcript instead of vanishing.
@@ -404,8 +509,8 @@ export function renderMarkdown(
 				);
 			}
 			for (const line of lines) {
-				for (const chunk of chunkByWidth(
-					line,
+				for (const chunk of wrapCodeLine(
+					expandTabs(line, indent + 2),
 					Math.max(1, width - indent - 2),
 				)) {
 					out.push(
@@ -426,8 +531,10 @@ export function renderMarkdown(
 				bandRow(`${theme.attributes.dim}${lang}${theme.resetForeground}`),
 			);
 		}
+		// The band's content starts one column in from its own left edge, so
+		// the tab stops are counted from there.
 		for (const line of lines) {
-			for (const chunk of chunkByWidth(line, inner)) {
+			for (const chunk of wrapCodeLine(expandTabs(line, indent + 1), inner)) {
 				out.push(bandRow(chunk));
 			}
 		}

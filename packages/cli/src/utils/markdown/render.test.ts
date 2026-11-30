@@ -49,6 +49,10 @@ A paragraph with **bold**, *italic*, ~~strike~~, \`chip\`, a [link](https://exam
 
 \`\`\`ts
 const x: number = 1;
+function greet(name: string) {
+	// a comment
+	return \`hi \${name}\`;
+}
 \`\`\`
 
 | a | b |
@@ -253,5 +257,66 @@ describe('renderMarkdown', () => {
 
 	test('empty input is one empty row', () => {
 		expect(render('')).toEqual(['']);
+	});
+});
+
+describe('tabs', () => {
+	test('a tab in code is expanded rather than emitted', () => {
+		const rows = render('```\n\tconst x = 1;\n```', 40);
+		expect(rows.join('')).not.toContain('\t');
+		// The fence has no language, so the one row is the code itself.
+		expect(plain(rows)[0]!.trimEnd()).toBe('  const x = 1;');
+	});
+
+	test('a tab stop is counted from the column the code starts at', () => {
+		// Two tabs from column one advance to column two and then four; the
+		// band's own leading space accounts for the fifth column.
+		expect(plain(render('```\n\t\tx\n```', 40))[0]!.trimEnd()).toBe('    x');
+	});
+
+	test('deeply indented code keeps the band the full width', () => {
+		const rows = render('```\n' + '\t'.repeat(8) + 'const x = 1;\n```', 40);
+		for (const row of rows) expect(visibleWidth(row)).toBe(40);
+	});
+
+	test('a tab in prose is expanded too', () => {
+		expect(plain(render('a\tb'))).toEqual(['a b']);
+	});
+});
+
+describe('wrapping', () => {
+	test('a word moves to the next line whole', () => {
+		expect(plain(render('aaa bbb ccccccc ddd', 7))).toEqual([
+			'aaa bbb',
+			'ccccccc',
+			'ddd',
+		]);
+	});
+
+	test('a word wider than the line is broken, and loses nothing', () => {
+		expect(plain(render('x'.repeat(25), 10))).toEqual([
+			'xxxxxxxxxx',
+			'xxxxxxxxxx',
+			'xxxxx',
+		]);
+	});
+
+	test('no prose row starts with the space that caused its break', () => {
+		const rows = plain(
+			render('The quick brown fox jumps over the lazy dog again and again', 20),
+		);
+		expect(rows).toEqual([
+			'The quick brown fox',
+			'jumps over the lazy',
+			'dog again and again',
+		]);
+		for (const row of rows) {
+			expect(row.startsWith(' ')).toBe(false);
+			expect(row.endsWith(' ')).toBe(false);
+		}
+	});
+
+	test('a chip keeps one space of padding on each side', () => {
+		expect(plain(render('use `npm` now'))).toEqual(['use  npm  now']);
 	});
 });
