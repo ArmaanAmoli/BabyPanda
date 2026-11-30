@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from 'bun:test';
 import { Readable } from 'node:stream';
-import { ContentType, Role } from '@baby-panda/types';
+import { ContentType, Role, type MessagesArray } from '@baby-panda/types';
+import { ProvidersEnum } from './config/models';
 
 // The agent module graph opens a real SQLite database at import time through
 // @baby-panda/db, so the module is mocked before the agent is imported. No
@@ -27,6 +28,15 @@ mock.module('@baby-panda/db', () => ({
   getWebApiKeys: async () => [],
   deleteSession: async () => ({}),
   closeDatabase: () => {},
+}));
+
+// Compaction is mocked to fail so the loop's compaction branch can be driven
+// without a real LLM. No other test reaches it: they all leave
+// `contextWindowUsed` at 0, well under the 75% threshold.
+mock.module('@agent/memory/services/compaction', () => ({
+  compaction: async () => {
+    throw new Error('summary request failed');
+  },
 }));
 
 const { BabyPandaAgent } = await import('./agent');
@@ -69,5 +79,318 @@ describe('agent loop with an empty (non-SSE) reply stream', () => {
     const errorText = errors.join('');
     expect(errorText).toContain(`request failed after ${MAX_REQUEST_RETRY} retries`);
     expect(errorText).toContain('empty reply');
+  });
+});
+
+describe('agent loop with a permanent request failure', () => {
+  test('an authentication failure is reported with an end event', async () => {
+    // A 401/403 means the API key is wrong. The client flags it permanent, so
+    // the agent must surface it at once: the message on the error stream and
+    // an `end` event, which is the only thing that clears the CLI's spinner.
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-auth',
+    );
+    let chatCalls = 0;
+    agent.client.chatCompletion = (async () => {
+      chatCalls += 1;
+      return {
+        systemError: true,
+        permanent: true,
+        error:
+          'Authentication failed (HTTP 401): the API key is invalid or does not ' +
+          'have access to this model. Update it with /api-key.',
+      };
+    }) as unknown as typeof agent.client.chatCompletion;
+
+    const contents: string[] = [];
+    const errors: string[] = [];
+    let ended = false;
+    agent.on(ContentType.content, (chunk: string) => contents.push(chunk));
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+    agent.on('end', () => {
+      ended = true;
+    });
+
+    await agent.message({ role: Role.user, content: 'hi' });
+
+    // One attempt, not MAX_REQUEST_RETRY: the same key gives the same answer.
+    expect(chatCalls).toBe(1);
+    expect(ended).toBe(true);
+    expect(contents.join('')).toBe('');
+    const errorText = errors.join('');
+    expect(errorText).toContain('Authentication failed (HTTP 401)');
+    expect(errorText).toContain('/api-key');
+  });
+
+  test('a compaction failure is reported to the CLI and ends the turn', async () => {
+    // Compaction failing used to be logged only: no message on the error
+    // stream and no `end`, so the CLI's spinner never stopped at all.
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-compaction',
+    );
+    // Cross the 75% threshold so the loop takes the compaction branch.
+    (agent as unknown as { contextWindowUsed: number }).contextWindowUsed = (
+      agent as unknown as { contextWindow: number }
+    ).contextWindow;
+    let chatCalls = 0;
+    agent.client.chatCompletion = (async () => {
+      chatCalls += 1;
+      return { response: { data: Readable.from(['{}\\n']) }, systemError: false };
+    }) as unknown as typeof agent.client.chatCompletion;
+
+    const contents: string[] = [];
+    const errors: string[] = [];
+    let ended = false;
+    agent.on(ContentType.content, (chunk: string) => contents.push(chunk));
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+    agent.on('end', () => {
+      ended = true;
+    });
+
+    await agent.message({ role: Role.user, content: 'hi' });
+
+    // The turn is over: reported, spinner cleared, no request attempted.
+    expect(chatCalls).toBe(0);
+    expect(ended).toBe(true);
+    expect(contents.join('')).toBe('');
+    expect(errors.join('')).toContain('context compaction failed');
+    expect(errors.join('')).toContain('summary request failed');
+  });
+
+  test('a 401 from the provider reaches the CLI and ends the turn', async () => {
+    // Full path through the real client: the HTTP status is classified as a
+    // permanent auth failure and the agent loop surfaces it. Stubbing either
+    // half would hide a break between them.
+    let posts = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch: (req: Request) => {
+        if (req.method === 'POST') {
+          posts += 1;
+          return new Response('{"error":"unauthorized"}', {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response('not found', { status: 404 });
+      },
+    });
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'bad-key' },
+        'test-session-auth-e2e',
+      );
+      const errors: string[] = [];
+      let ended = false;
+      agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+      agent.on('end', () => {
+        ended = true;
+      });
+
+      await agent.message({ role: Role.user, content: 'hi' });
+
+      // One attempt, the message in English naming the fix, spinner cleared.
+      expect(posts).toBe(1);
+      expect(ended).toBe(true);
+      const errorText = errors.join('');
+      expect(errorText).toContain('Authentication failed (HTTP 401)');
+      expect(errorText).toContain('/api-key');
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a permanent failure is reported once, not retried', async () => {
+    // Regression: `buildRequestBody` used to be evaluated outside `_attempt`'s
+    // try, so a validation error escaped the client as an unhandled rejection
+    // and killed the session with "BabyPanda stopped unexpectedly".
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-permanent',
+    );
+    let chatCalls = 0;
+    agent.client.chatCompletion = (async () => {
+      chatCalls += 1;
+      return { systemError: true, permanent: true, error: 'Unknown model "nvidia/nope"' };
+    }) as unknown as typeof agent.client.chatCompletion;
+
+    const contents: string[] = [];
+    const errors: string[] = [];
+    let ended = false;
+    agent.on(ContentType.content, (chunk: string) => contents.push(chunk));
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+    agent.on('end', () => {
+      ended = true;
+    });
+
+    await agent.message({ role: Role.user, content: 'hi' });
+
+    // Reported once, immediately: a deterministic failure must not burn the
+    // retry budget on identical attempts.
+    expect(chatCalls).toBe(1);
+    expect(ended).toBe(true);
+    expect(contents.join('')).toBe('');
+    expect(errors.join('')).toContain('Unknown model');
+  });
+});
+
+describe('images and a model that cannot take them', () => {
+  const IMAGE_MESSAGE = {
+    role: Role.user as const,
+    content: [{ type: 'image' as const, image: 'data:image/png;base64,AAA=' }],
+  };
+  /** A text-only model, so images are not accepted. */
+  const TEXT_ONLY = 'nvidia/nemotron-3-ultra-550b-a55b';
+  /** A multimodal model, so images are accepted. */
+  const MULTIMODAL = 'minimaxai/minimax-m3.1-flash';
+
+  /** A minimal SSE reply the agent accepts as a completed turn. */
+  function goodReply() {
+    return Readable.from([
+      'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+  }
+
+  /** Stubs the client so one request returns a complete reply. */
+  function stubClient(agent: InstanceType<typeof BabyPandaAgent>) {
+    let chatCalls = 0;
+    let sentMessages: unknown = null;
+    agent.client.chatCompletion = (async (messages: unknown) => {
+      chatCalls += 1;
+      sentMessages = messages;
+      return { response: { data: goodReply() }, systemError: false };
+    }) as unknown as typeof agent.client.chatCompletion;
+    return {
+      get calls() {
+        return chatCalls;
+      },
+      get sentMessages() {
+        return sentMessages;
+      },
+    };
+  }
+
+  test('an image is refused up front on a text-only model, and nothing is stored', async () => {
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-ingest',
+    );
+    await agent.setModel(TEXT_ONLY, ProvidersEnum.Nvidia);
+    const client = stubClient(agent);
+
+    const errors: string[] = [];
+    let ended = false;
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+    agent.on('end', () => {
+      ended = true;
+    });
+
+    await agent.message(IMAGE_MESSAGE);
+
+    // The message never reaches the loop: no request is made and nothing is
+    // queued for the next turn, so the session stays clean.
+    expect(client.calls).toBe(0);
+    const errorText = errors.join('');
+    expect(errorText).toContain(TEXT_ONLY);
+    expect(errorText).toContain('does not support image input');
+    expect(errorText).toContain('switch to a multimodal model');
+    // The turn is ended, so the CLI clears its "responding" spinner. Without
+    // this the refusal left the spinner running forever with no reply coming.
+    expect(ended).toBe(true);
+  });
+
+  test('a refusal during a running turn does not end that turn', async () => {
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-ingest-busy',
+    );
+    await agent.setModel(TEXT_ONLY, ProvidersEnum.Nvidia);
+
+    // A first turn that is still in flight when the image message arrives.
+    let releaseFirstTurn: (() => void) | undefined;
+    const firstTurnStarted = new Promise<void>((resolve) => {
+      releaseFirstTurn = resolve;
+    });
+    let chatCalls = 0;
+    agent.client.chatCompletion = (async () => {
+      chatCalls += 1;
+      releaseFirstTurn?.();
+      await firstTurnStarted;
+      return { response: { data: goodReply() }, systemError: false };
+    }) as unknown as typeof agent.client.chatCompletion;
+
+    const errors: string[] = [];
+    let ended = false;
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+    agent.on('end', () => {
+      ended = true;
+    });
+
+    const running = agent.message({ role: Role.user, content: 'first' });
+    await firstTurnStarted;
+    // The agent is mid-turn, so the spinner belongs to that turn.
+    await agent.message(IMAGE_MESSAGE);
+
+    expect(errors.join('')).toContain('does not support image input');
+    expect(ended).toBe(false);
+    expect(chatCalls).toBe(1);
+
+    releaseFirstTurn?.();
+    await running;
+  });
+
+  test('the same image is accepted once a multimodal model is selected', async () => {
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-ingest-ok',
+    );
+    await agent.setModel(MULTIMODAL, ProvidersEnum.Nvidia);
+    const client = stubClient(agent);
+
+    const errors: string[] = [];
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+
+    await agent.message(IMAGE_MESSAGE);
+
+    expect(errors.join('')).toBe('');
+    expect(client.calls).toBe(1);
+    // The image survives into the request. (Its conversion to an image_url
+    // part is the client's job and is covered in client.test.ts.) The array is
+    // the live context, so the assistant reply is appended to it afterwards.
+    const sent = client.sentMessages as { content: unknown }[];
+    const imageMessage = sent.find((message) => Array.isArray(message.content));
+    expect(imageMessage?.content).toEqual([{ type: 'image', image: 'data:image/png;base64,AAA=' }]);
+  });
+
+  test('images already in history are omitted from the request, with a warning', async () => {
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-history',
+    );
+    await agent.setModel(TEXT_ONLY, ProvidersEnum.Nvidia);
+    // A session resumed after a multimodal model: the image is in the context
+    // but the active model is text-only.
+    (agent as unknown as { messages: MessagesArray }).messages.push(IMAGE_MESSAGE);
+    const client = stubClient(agent);
+
+    const errors: string[] = [];
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+
+    await agent.message({ role: Role.user, content: 'what colour was it?' });
+
+    // The turn still runs -- the image is dropped from the outgoing request,
+    // not from history, so switching back to a multimodal model restores it.
+    expect(client.calls).toBe(1);
+    expect(errors.join('')).toContain('omitted 1 image(s)');
+    // History is not mutated: the image is still there for the user's record
+    // and for a later switch back to a multimodal model. (Dropping it from the
+    // outgoing request is the client's job, covered in client.test.ts.)
+    const sent = client.sentMessages as { content: unknown }[];
+    expect(sent.some((message) => Array.isArray(message.content))).toBe(true);
+    const history = (agent as unknown as { messages: MessagesArray }).messages;
+    expect(history.some((message) => Array.isArray(message.content))).toBe(true);
   });
 });

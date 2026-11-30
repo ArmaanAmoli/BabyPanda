@@ -12,7 +12,7 @@ import {
 } from '@baby-panda/types';
 import type { UrlApi } from './types'; // verbatimModuleSyntax
 import { baseTools, type ModelTool } from './config/tools';
-import { type ProvidersEnum } from './config/models';
+import { DEFAULT_TEMPERATURE, DEFAULT_TOP_P, type ProvidersEnum } from './config/models';
 import getModelDetails from './services/getModelDetails';
 import { toApiMessages } from './utils/cleanMessages';
 
@@ -59,14 +59,19 @@ export type ProviderMessagesArray = (
  * Internally (WebSocket + DB) an image part is `{type:'image', image}` with a
  * data URL; OpenAI-compatible endpoints, NVIDIA's included, expect
  * `{type:'image_url', image_url:{url}}`. Text-only messages pass through
- * untouched. A model whose details do not mark it multimodal cannot receive
- * image parts at all, which is rejected here with a readable error rather
- * than left to the provider's own (often opaque) rejection.
+ * untouched.
+ *
+ * A model whose details do not mark it multimodal cannot receive image parts.
+ * They are dropped from the outgoing request rather than failing it: history
+ * legitimately carries images (a session resumed after a multimodal model, or
+ * a mid-session switch), and rejecting the whole request would leave the user
+ * stuck on every following turn too. The in-memory history is left untouched,
+ * so switching back to a multimodal model still sends them. The agent warns
+ * when this happens -- see `countImageParts` in agent.ts.
  */
 export function toProviderMessages(
   messages: MessagesArray,
   multimodal: boolean,
-  model: string,
 ): ProviderMessagesArray {
   return messages.map((message): ProviderMessagesArray[number] => {
     if (message.role !== Role.user) return message;
@@ -74,15 +79,15 @@ export function toProviderMessages(
       return { role: Role.user, content: message.content };
     }
 
-    const parts: ProviderContentPart[] = message.content.map((part) => {
-      if (part.type === 'text') return { type: 'text', text: part.text };
-      if (!multimodal) {
-        throw new Error(
-          `Model ${model} does not support image input. Remove the image or switch to a multimodal model.`,
-        );
+    const parts: ProviderContentPart[] = [];
+    for (const part of message.content) {
+      if (part.type === 'text') {
+        parts.push({ type: 'text', text: part.text });
+      } else if (multimodal) {
+        parts.push({ type: 'image_url', image_url: { url: part.image } });
       }
-      return { type: 'image_url', image_url: { url: part.image } };
-    });
+      // else: an image part for a text-only model -- omitted, see above.
+    }
 
     return { role: Role.user, content: parts };
   });
@@ -91,10 +96,12 @@ export function toProviderMessages(
 /**
  * Builds the body of one chat-completion request.
  *
- * Every model here shares the OpenAI-compatible shape except kimi-k3.1-pro:
- * NVIDIA pins its temperature at 0.95 and its schema rejects any field it does
- * not document, so the sampling fields are dropped for it and its user
- * messages carry `content` as text parts instead of a plain string.
+ * The output budget and the sampling values come from the model's own
+ * `setting` entry, so a model that documents a larger `max_tokens` ceiling is
+ * not held back by a cap shared with the rest. kimi-k3.1-pro is the one model
+ * that takes none of the OpenAI extension fields: NVIDIA pins its temperature
+ * at 0.95 server-side and its schema sets `additionalProperties: false`, so
+ * sending them would fail the whole request.
  */
 function buildRequestBody(
   messages: MessagesArray,
@@ -110,16 +117,20 @@ function buildRequestBody(
     // (the live loop holds rich tool records — success, before, stats, ... —
     // and some endpoints reject messages with extra keys), then image parts
     // are converted to the provider's image_url shape.
-    messages: toProviderMessages(toApiMessages(messages), modelDetails.multimodal, model),
+    messages: toProviderMessages(toApiMessages(messages), modelDetails.multimodal),
     tools: requestTools,
-    max_tokens: 8192,
+    // Per-model budget. Reasoning tokens count against `max_tokens` on every
+    // model here, so this ceiling has to cover the trace, the answer and the
+    // tool calls together; one hard-coded 8192 starved the models that
+    // document far larger budgets.
+    max_tokens: modelDetails.setting.maxTokens,
     stream: true,
     stream_options: { include_usage: true },
     reasoning_effort: reasoningEffort,
   };
   if (modelDetails.supportsOpenAiExtensions) {
-    data.temperature = 0.5;
-    data.top_p = 1;
+    data.temperature = modelDetails.setting.temperature ?? DEFAULT_TEMPERATURE;
+    data.top_p = modelDetails.setting.topP ?? DEFAULT_TOP_P;
     data.frequency_penalty = 0;
     data.presence_penalty = 0;
     data.tool_choice = 'auto';
@@ -131,6 +142,15 @@ interface ChatCompletionArgs {
   response?: AxiosResponse;
   systemError?: boolean;
   error?: unknown;
+  /**
+   * True when the failure is deterministic: another attempt sends the same
+   * request and gets the same answer. Set when the request body could not be
+   * built at all (an image sent to a text-only model, an unknown model id) and
+   * for the 4xx validation errors this client already declines to retry. The
+   * agent surfaces these immediately instead of spending its retry budget on
+   * identical attempts.
+   */
+  permanent?: boolean;
 }
 
 /** Suffix of the chat-completions endpoint the status route is derived from. */
@@ -194,23 +214,29 @@ class BabyPandaClient {
     requestTools: ModelTool[] = baseTools,
   ): Promise<ChatCompletionArgs> {
     const attempt = retrysDone + 1;
-    const options = {
-      method: 'POST' as const,
-      url: this.url,
-      responseType: 'stream' as const,
-      headers: {
-        accept: 'text/event-stream',
-        'content-type': 'application/json',
-        authorization: this.token,
-      },
-      // Axios `timeout` only bounds the wait for response headers, which is
-      // exactly what busy inference queues hold for minutes. Once the stream
-      // starts flowing, inactivity is guarded separately in the agent loop.
-      timeout: 600_000,
-      data: buildRequestBody(messages, model, provider, reasoningEffort, requestTools),
-    };
     try {
       if (isRetrying) retrysDone += 1;
+      const options = {
+        method: 'POST' as const,
+        url: this.url,
+        responseType: 'stream' as const,
+        headers: {
+          accept: 'text/event-stream',
+          'content-type': 'application/json',
+          authorization: this.token,
+        },
+        // Axios `timeout` only bounds the wait for response headers, which is
+        // exactly what busy inference queues hold for minutes. Once the stream
+        // starts flowing, inactivity is guarded separately in the agent loop.
+        timeout: 600_000,
+        // Built inside the try on purpose. `buildRequestBody` validates the
+        // request and throws -- an image sent to a text-only model, an unknown
+        // model id. Evaluated out here it would escape this method's error
+        // handling entirely and surface as an unhandled rejection in the
+        // agent loop, killing the session with a stack trace instead of a
+        // readable message.
+        data: buildRequestBody(messages, model, provider, reasoningEffort, requestTools),
+      };
       const response = await axios(options);
       if (response.status === 202) {
         // HTTP 202 means "accepted, result pending" (NVIDIA NIM queue): the
@@ -246,10 +272,21 @@ class BabyPandaClient {
         if (error.code === 'ERR_NETWORK') {
           return { systemError: true, error: 'No internet' };
         }
-        if (error.response?.status === 401) {
-          return { systemError: true, error: 'Wrong API key' };
-        }
         const status = error.response?.status;
+        // 401 and 403 both mean the credential is wrong or lacks access to
+        // this model, and the provider answers identically on every attempt.
+        // Flagging them permanent makes the agent surface the failure at once
+        // -- error message plus an `end` event, so the CLI's spinner clears --
+        // instead of spending its retry budget on the same rejection.
+        if (status === 401 || status === 403) {
+          return {
+            systemError: true,
+            permanent: true,
+            error:
+              `Authentication failed (HTTP ${status}): the API key is invalid or does not ` +
+              'have access to this model. Update it with /api-key.',
+          };
+        }
         // No response at all (timeouts, ECONNRESET, aborted streams), rate
         // limits, request timeouts and server-side (5xx) errors are transient,
         // especially when the inference queue is busy. Everything else
@@ -257,13 +294,23 @@ class BabyPandaClient {
         // must not be retried.
         const retriable = status == null || status === 429 || status === 408 || status >= 500;
         if (!retriable) {
-          return { systemError: true, error: details.responseBody };
+          // Deterministic: a 4xx validation error is reproduced exactly by
+          // another attempt, so it is flagged permanent for the agent to
+          // surface immediately rather than after its retry budget.
+          return { systemError: true, permanent: true, error: details.responseBody };
         }
         // Rate limits get a fixed cool-down; every other transient failure
         // backs off linearly with the attempt number (5s, 10s, 15s, capped at
         // 30s) so retries do not hammer a queue that is already congested.
         const delayMs = status === 429 ? 5_000 : Math.min(30_000, 5_000 * attempt);
         await setTimeout(delayMs);
+      } else {
+        // Not a transport failure at all: the request body could not be built
+        // (an image sent to a text-only model, an unknown model id). Nothing
+        // about the network is wrong, so retrying reproduces the identical
+        // rejection -- report it as permanent so the agent can surface it
+        // immediately instead of burning its retry budget.
+        return { systemError: true, permanent: true, error: details.message };
       }
       return await this.retryOrGiveUp(
         messages,

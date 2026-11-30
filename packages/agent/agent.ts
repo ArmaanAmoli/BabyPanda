@@ -89,6 +89,23 @@ function errorToString(error: unknown): string {
   }
 }
 
+/**
+ * Number of image parts carried by a message list.
+ *
+ * Used to tell the user when the active model cannot take images but the
+ * context still holds them, so an answer that ignores them is never mistaken
+ * for the model having looked.
+ */
+function countImageParts(messages: MessagesArray): number {
+  let count = 0;
+  for (const message of messages) {
+    if (message.role !== Role.user) continue;
+    if (typeof message.content === 'string') continue;
+    count += message.content.filter((part) => part.type === 'image').length;
+  }
+  return count;
+}
+
 function parseToolArguments(raw: string): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -485,6 +502,22 @@ export class BabyPandaAgent extends EventEmitter {
     return reply.content === '' && reply.reasoning_content === '' && reply.tool_calls.length === 0;
   }
 
+  /**
+   * Reports a failure the loop cannot recover from, and ends the turn.
+   *
+   * Every terminal error path goes through here so the CLI always gets both
+   * halves: the message on the error stream (rendered as a separate red
+   * message) and the `end` event that clears its "responding" spinner.
+   * Emitting only one of the two is what left users with an explanation and a
+   * spinner still turning -- or, when neither was emitted, a spinner that never
+   * stopped at all.
+   */
+  private failTurn(message: string) {
+    this.emit(ContentType.error, `\n[${message}]\n`);
+    this.emit('end');
+    this.isRunning = false;
+  }
+
   private async loop() {
     // let finalBreak: boolean = false;
     const continuePrompt: UserMessage = {
@@ -498,18 +531,12 @@ export class BabyPandaAgent extends EventEmitter {
     while (true) {
       let errorInThisIteration = false;
       if (isRetrying && retryAttempts >= MAX_REQUEST_RETRY) {
-        // Permanent failure: report it on the dedicated error stream so the
-        // CLI renders it as a separate red message (logError alone leaves the
-        // user with a stopped spinner and no explanation), then end the turn.
+        // Retrying is exhausted: report it on the dedicated error stream so the
+        // CLI renders it as a separate red message, then end the turn.
         const reason = lastIterationError ?? 'the model did not produce a usable reply';
-        this.emit(
-          ContentType.error,
-          `\n[request failed after ${MAX_REQUEST_RETRY} retries: ${reason}]\n`,
-        );
-        this.emit('end');
+        this.failTurn(`request failed after ${MAX_REQUEST_RETRY} retries: ${reason}`);
         isRetrying = false;
         retryAttempts = 0;
-        this.isRunning = false;
         break;
       }
       this.isRunning = true;
@@ -561,7 +588,10 @@ export class BabyPandaAgent extends EventEmitter {
             'compaction failed',
             err,
           );
-          this.isRunning = false;
+          // Compaction failing is terminal for this turn, and it used to be
+          // logged only: the user got no message and no `end`, so the CLI's
+          // spinner never stopped.
+          this.failTurn(`context compaction failed: ${errorToString(err)}`);
           break;
         } finally {
           const compactionDoneEvent: CompactionEventPayload = { compacting: false };
@@ -582,6 +612,19 @@ export class BabyPandaAgent extends EventEmitter {
       this.webToolsConfigured = await this.refreshWebTools();
       this.syncWebToolsInstruction();
 
+      // History can still carry images the active model cannot take: a session
+      // resumed after a multimodal model, or a mid-session `/model` switch.
+      // They are dropped from this request (see `toProviderMessages`), so say
+      // so -- otherwise an answer that ignores them reads as the model having
+      // looked and found nothing.
+      const omittedImages = this.modelSupportsImages() ? 0 : countImageParts(this.messages);
+      if (omittedImages > 0) {
+        this.emit(
+          ContentType.error,
+          `\n[omitted ${omittedImages} image(s) from the context: ${this.model} does not support image input. Switch to a multimodal model to include them.]\n`,
+        );
+      }
+
       const response = await this.client.chatCompletion(
         this.messages,
         this.model,
@@ -598,6 +641,16 @@ export class BabyPandaAgent extends EventEmitter {
           response.error,
         );
         lastIterationError = errorToString(response.error);
+        // A deterministic failure -- the request could not even be built, e.g.
+        // an image sent to a text-only model -- is reported straight away.
+        // Retrying it reproduces the identical error, so spending the retry
+        // budget only delays the message the user needs in order to fix it.
+        if (response.permanent) {
+          this.failTurn(`request failed: ${lastIterationError}`);
+          isRetrying = false;
+          retryAttempts = 0;
+          break;
+        }
         this.messageQueue.push(MessageQueueEvents.errorInLastIteration);
         // eslint-disable-next-line no-useless-assignment
         errorInThisIteration = true;
@@ -907,7 +960,7 @@ export class BabyPandaAgent extends EventEmitter {
             } catch (err) {
               if (err! instanceof ToolError) {
                 // tool specific errors were already added.
-                const fullErrMessage = `An error occured while resolving tool call: ${err instanceof Error ? `${err.message} ${err.cause}` : err}`;
+                const fullErrMessage = `An error occurred while resolving tool call: ${err instanceof Error ? `${err.message} ${err.cause}` : err}`;
                 void logError(
                   LogType.mcp,
                   this.projectDirectoryName,
@@ -1012,7 +1065,41 @@ export class BabyPandaAgent extends EventEmitter {
     }
   }
 
+  /**
+   * Whether the active model accepts image input.
+   *
+   * Read from the catalogue on every call rather than cached: `/model` can
+   * change it mid-session, and a stale answer would either reject a valid
+   * image or send one the endpoint refuses.
+   */
+  private modelSupportsImages(): boolean {
+    return Models[this.provider].models[this.model]?.multimodal ?? false;
+  }
+
+  /**
+   * Queues one user message and starts the loop when idle.
+   *
+   * A message carrying images is refused up front when the active model is
+   * text-only, instead of being persisted and then failing on every following
+   * turn. The refusal is reported on the error stream and the message is
+   * dropped entirely -- nothing is written to the database, so the session
+   * stays clean and switching to a multimodal model needs no cleanup.
+   */
   async message(msg: UserMessage) {
+    if (countImageParts([msg]) > 0 && !this.modelSupportsImages()) {
+      this.emit(
+        ContentType.error,
+        `\n[${this.model} does not support image input. Remove the image or switch to a multimodal model.]\n`,
+      );
+      // The CLI marks itself "responding" before it sends a message and only an
+      // `end` event clears that, so refusing the message without ending the
+      // turn leaves the spinner spinning forever with no reply coming. A turn
+      // that is already in flight owns that spinner, so it is left alone.
+      if (!this.isRunning) {
+        this.emit('end');
+      }
+      return;
+    }
     this.userMessageQueue.push(msg);
     if (this.isRunning) {
       return;

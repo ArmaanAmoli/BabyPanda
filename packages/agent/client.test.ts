@@ -14,6 +14,29 @@ function startMockServer(handler: (req: Request) => Response | Promise<Response>
   return { server, baseUrl: `http://127.0.0.1:${server.port}` };
 }
 
+/** Records every POST body and answers with an empty SSE stream. */
+function startCapturingServer(onBody: (body: Record<string, unknown>) => void) {
+  return startMockServer(async (req) => {
+    const url = new URL(req.url);
+    if (req.method === 'POST' && url.pathname === '/v1/chat/completions') {
+      onBody((await req.json()) as Record<string, unknown>);
+      return new Response('data: [DONE]\n\n', {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    }
+    return new Response('not found', { status: 404 });
+  });
+}
+
+/** A client pointed at a local mock server. */
+function clientFor(baseUrl: string) {
+  return new BabyPandaClient(
+    { url: `${baseUrl}/v1/chat/completions`, apikey: 'test-key' },
+    'test-session',
+  );
+}
+
 /** Collects a response stream and parses its `data:` SSE lines like the agent does. */
 async function readSseReply(
   stream: unknown,
@@ -61,7 +84,7 @@ describe('toProviderMessages', () => {
       { role: Role.system, content: 'sys' },
       { role: Role.user, content: 'hello' },
     ];
-    const converted = toProviderMessages(messages, true, 'm');
+    const converted = toProviderMessages(messages, true);
     expect(converted).toHaveLength(2);
     expect(converted[0]).toEqual({ role: Role.system, content: 'sys' });
     expect(converted[1]).toEqual({ role: Role.user, content: 'hello' });
@@ -77,7 +100,7 @@ describe('toProviderMessages', () => {
         ],
       },
     ];
-    expect(toProviderMessages(messages, true, 'm')).toEqual([
+    expect(toProviderMessages(messages, true)).toEqual([
       {
         role: Role.user,
         content: [
@@ -88,13 +111,22 @@ describe('toProviderMessages', () => {
     ]);
   });
 
-  test('a non-multimodal model rejects images with a readable error', () => {
+  test('a non-multimodal model omits image parts instead of failing the request', () => {
     const messages: MessagesArray = [
-      { role: Role.user, content: [{ type: 'image', image: IMAGE }] },
+      {
+        role: Role.user,
+        content: [
+          { type: 'text', text: 'what is in this image?' },
+          { type: 'image', image: IMAGE },
+        ],
+      },
     ];
-    expect(() => toProviderMessages(messages, false, 'text-only-model')).toThrow(
-      /text-only-model does not support image input/,
-    );
+    // Dropping rather than throwing: history legitimately carries images (a
+    // resumed session, a mid-session model switch) and failing the whole
+    // request would leave the user stuck on every following turn too.
+    expect(toProviderMessages(messages, false)).toEqual([
+      { role: Role.user, content: [{ type: 'text', text: 'what is in this image?' }] },
+    ]);
   });
 
   test('non-user messages are never rewritten, even with array content', () => {
@@ -102,7 +134,7 @@ describe('toProviderMessages', () => {
       { role: Role.system, content: 'sys' },
       { role: Role.user, content: [{ type: 'image', image: IMAGE }] },
     ] as MessagesArray;
-    const converted = toProviderMessages(messages, true, 'm') as unknown[];
+    const converted = toProviderMessages(messages, true) as unknown[];
     expect(converted[0]).toEqual({ role: Role.system, content: 'sys' });
   });
 });
@@ -269,6 +301,248 @@ describe('BabyPandaClient HTTP 202 (queued) handling', () => {
       const reply = await readSseReply(result.response?.data);
       expect(reply.content).toBe('hello');
       expect(reply.finishReason).toBe('stop');
+    } finally {
+      server.stop();
+    }
+  });
+});
+
+describe('per-model request settings', () => {
+  async function send(client: BabyPandaClient, model: string) {
+    const result = await client.chatCompletion(
+      MESSAGES,
+      model,
+      ProvidersEnum.Nvidia,
+      ReasoningEffort.high,
+    );
+    expect(result.systemError).toBeFalsy();
+  }
+
+  test('each model sends its own max_tokens budget, not one shared cap', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const { server, baseUrl } = startCapturingServer((body) => bodies.push(body));
+    try {
+      const client = clientFor(baseUrl);
+      await send(client, 'moonshotai/kimi-k3.1-pro');
+      await send(client, 'nvidia/nemotron-3-ultra-550b-a55b');
+      await send(client, 'z-ai/glm-5.3-flash');
+      expect(bodies.map((body) => body.max_tokens)).toEqual([65_536, 32_768, 32_768]);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a model that documents its own sampling pair sends it', async () => {
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      await send(clientFor(baseUrl), 'nvidia/nemotron-3-ultra-550b-a55b');
+      expect(body.temperature).toBe(1);
+      expect(body.top_p).toBe(0.95);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('kimi-k3.1-pro takes none of the OpenAI extension fields', async () => {
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      await send(clientFor(baseUrl), 'moonshotai/kimi-k3.1-pro');
+      expect(body.max_tokens).toBe(65_536);
+      expect(body.temperature).toBeUndefined();
+      expect(body.top_p).toBeUndefined();
+      expect(body.tool_choice).toBeUndefined();
+    } finally {
+      server.stop();
+    }
+  });
+});
+
+describe('a request body that cannot be built', () => {
+  const IMAGE_MESSAGES: MessagesArray = [
+    { role: Role.user, content: [{ type: 'image', image: 'data:image/png;base64,AAA=' }] },
+  ];
+
+  test('an image sent to a text-only model is omitted, not an error', async () => {
+    // The client no longer refuses the request: it drops the image part and
+    // lets the agent tell the user. Refusing would leave a session whose
+    // history holds an image stuck on every following turn.
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      const result = await clientFor(baseUrl).chatCompletion(
+        IMAGE_MESSAGES,
+        'nvidia/nemotron-3-ultra-550b-a55b',
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBeFalsy();
+      const messages = body.messages as { content: unknown }[];
+      expect(messages[0]?.content).toEqual([]);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('an unknown model id is permanent too, not a crash', async () => {
+    const client = new BabyPandaClient(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session',
+    );
+    const result = await client.chatCompletion(
+      MESSAGES,
+      'nvidia/does-not-exist',
+      ProvidersEnum.Nvidia,
+      ReasoningEffort.high,
+    );
+    expect(result.systemError).toBe(true);
+    expect(result.permanent).toBe(true);
+    expect(String(result.error)).toContain('Unknown model');
+  });
+
+  test('a multimodal model still accepts the image and reaches the endpoint', async () => {
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      const client = clientFor(baseUrl);
+      const result = await client.chatCompletion(
+        IMAGE_MESSAGES,
+        'minimaxai/minimax-m3.1-flash',
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBeFalsy();
+      const messages = body.messages as { content: unknown }[];
+      expect(messages[0]?.content).toEqual([
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,AAA=' } },
+      ]);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a 401 is permanent and names the fix, so the agent reports it at once', async () => {
+    let postCount = 0;
+    const { server, baseUrl } = startMockServer((req) => {
+      if (req.method === 'POST') {
+        postCount += 1;
+        return new Response('{"error":"unauthorized"}', {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    try {
+      const result = await clientFor(baseUrl).chatCompletion(
+        MESSAGES,
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBe(true);
+      expect(result.permanent).toBe(true);
+      expect(String(result.error)).toContain('Authentication failed (HTTP 401)');
+      expect(String(result.error)).toContain('/api-key');
+      // Not retried: the same key produces the same rejection.
+      expect(postCount).toBe(1);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a 403 is permanent too, and is not retried', async () => {
+    let postCount = 0;
+    const { server, baseUrl } = startMockServer((req) => {
+      if (req.method === 'POST') {
+        postCount += 1;
+        return new Response('{"error":"forbidden"}', {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    try {
+      const result = await clientFor(baseUrl).chatCompletion(
+        MESSAGES,
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBe(true);
+      expect(result.permanent).toBe(true);
+      expect(String(result.error)).toContain('Authentication failed (HTTP 403)');
+      expect(postCount).toBe(1);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a 4xx validation error is permanent, so the agent will not retry it', async () => {
+    const { server, baseUrl } = startMockServer((req) => {
+      if (req.method === 'POST') {
+        return new Response('{"error":"bad request"}', {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    try {
+      const result = await clientFor(baseUrl).chatCompletion(
+        MESSAGES,
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBe(true);
+      expect(result.permanent).toBe(true);
+      expect(String(result.error)).toContain('bad request');
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a transient failure is still retried and is not permanent', async () => {
+    // A queued 202 whose result cannot be fetched is the client's transient
+    // path: it re-POSTs until the retry budget runs out. That outcome must
+    // stay retriable at the agent level, so `permanent` has to be absent.
+    let postCount = 0;
+    const { server, baseUrl } = startMockServer((req) => {
+      const url = new URL(req.url);
+      if (req.method === 'POST' && url.pathname === '/v1/chat/completions') {
+        postCount += 1;
+        return queued202('req-retry', 'queued-in-progress');
+      }
+      return new Response('404 page not found', {
+        status: 404,
+        headers: { 'content-type': 'text/plain' },
+      });
+    });
+    try {
+      const client = clientFor(baseUrl);
+      client.queuedRetryDelayMs = 1;
+      client.statusPollInitialDelayMs = 1;
+      const result = await client.chatCompletion(
+        MESSAGES,
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBe(true);
+      expect(result.permanent).toBeUndefined();
+      // maxRetrys (3) retries + the initial POST: the retry path is intact.
+      expect(postCount).toBe(4);
     } finally {
       server.stop();
     }
