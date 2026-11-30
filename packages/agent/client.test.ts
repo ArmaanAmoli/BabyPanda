@@ -430,6 +430,64 @@ describe('a request body that cannot be built', () => {
     }
   });
 
+  test('a 401 is permanent and names the fix, so the agent reports it at once', async () => {
+    let postCount = 0;
+    const { server, baseUrl } = startMockServer((req) => {
+      if (req.method === 'POST') {
+        postCount += 1;
+        return new Response('{"error":"unauthorized"}', {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    try {
+      const result = await clientFor(baseUrl).chatCompletion(
+        MESSAGES,
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBe(true);
+      expect(result.permanent).toBe(true);
+      expect(String(result.error)).toContain('Authentication failed (HTTP 401)');
+      expect(String(result.error)).toContain('/api-key');
+      // Not retried: the same key produces the same rejection.
+      expect(postCount).toBe(1);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a 403 is permanent too, and is not retried', async () => {
+    let postCount = 0;
+    const { server, baseUrl } = startMockServer((req) => {
+      if (req.method === 'POST') {
+        postCount += 1;
+        return new Response('{"error":"forbidden"}', {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    try {
+      const result = await clientFor(baseUrl).chatCompletion(
+        MESSAGES,
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBe(true);
+      expect(result.permanent).toBe(true);
+      expect(String(result.error)).toContain('Authentication failed (HTTP 403)');
+      expect(postCount).toBe(1);
+    } finally {
+      server.stop();
+    }
+  });
+
   test('a 4xx validation error is permanent, so the agent will not retry it', async () => {
     const { server, baseUrl } = startMockServer((req) => {
       if (req.method === 'POST') {

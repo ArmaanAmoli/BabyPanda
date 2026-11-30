@@ -74,6 +74,46 @@ describe('agent loop with an empty (non-SSE) reply stream', () => {
 });
 
 describe('agent loop with a permanent request failure', () => {
+  test('an authentication failure is reported with an end event', async () => {
+    // A 401/403 means the API key is wrong. The client flags it permanent, so
+    // the agent must surface it at once: the message on the error stream and
+    // an `end` event, which is the only thing that clears the CLI's spinner.
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-auth',
+    );
+    let chatCalls = 0;
+    agent.client.chatCompletion = (async () => {
+      chatCalls += 1;
+      return {
+        systemError: true,
+        permanent: true,
+        error:
+          'Authentication failed (HTTP 401): the API key is invalid or does not ' +
+          'have access to this model. Update it with /api-key.',
+      };
+    }) as unknown as typeof agent.client.chatCompletion;
+
+    const contents: string[] = [];
+    const errors: string[] = [];
+    let ended = false;
+    agent.on(ContentType.content, (chunk: string) => contents.push(chunk));
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+    agent.on('end', () => {
+      ended = true;
+    });
+
+    await agent.message({ role: Role.user, content: 'hi' });
+
+    // One attempt, not MAX_REQUEST_RETRY: the same key gives the same answer.
+    expect(chatCalls).toBe(1);
+    expect(ended).toBe(true);
+    expect(contents.join('')).toBe('');
+    const errorText = errors.join('');
+    expect(errorText).toContain('Authentication failed (HTTP 401)');
+    expect(errorText).toContain('/api-key');
+  });
+
   test('a permanent failure is reported once, not retried', async () => {
     // Regression: `buildRequestBody` used to be evaluated outside `_attempt`'s
     // try, so a validation error escaped the client as an unhandled rejection
