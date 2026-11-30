@@ -272,10 +272,21 @@ class BabyPandaClient {
         if (error.code === 'ERR_NETWORK') {
           return { systemError: true, error: 'No internet' };
         }
-        if (error.response?.status === 401) {
-          return { systemError: true, error: 'Wrong API key' };
-        }
         const status = error.response?.status;
+        // 401 and 403 both mean the credential is wrong or lacks access to
+        // this model, and the provider answers identically on every attempt.
+        // Flagging them permanent makes the agent surface the failure at once
+        // -- error message plus an `end` event, so the CLI's spinner clears --
+        // instead of spending its retry budget on the same rejection.
+        if (status === 401 || status === 403) {
+          return {
+            systemError: true,
+            permanent: true,
+            error:
+              `Authentication failed (HTTP ${status}): the API key is invalid or does not ` +
+              'have access to this model. Update it with /api-key.',
+          };
+        }
         // No response at all (timeouts, ECONNRESET, aborted streams), rate
         // limits, request timeouts and server-side (5xx) errors are transient,
         // especially when the inference queue is busy. Everything else
