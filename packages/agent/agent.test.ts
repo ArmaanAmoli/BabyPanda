@@ -30,6 +30,15 @@ mock.module('@baby-panda/db', () => ({
   closeDatabase: () => {},
 }));
 
+// Compaction is mocked to fail so the loop's compaction branch can be driven
+// without a real LLM. No other test reaches it: they all leave
+// `contextWindowUsed` at 0, well under the 75% threshold.
+mock.module('@agent/memory/services/compaction', () => ({
+  compaction: async () => {
+    throw new Error('summary request failed');
+  },
+}));
+
 const { BabyPandaAgent } = await import('./agent');
 
 // Mirrors MAX_REQUEST_RETRY in agent.ts.
@@ -112,6 +121,85 @@ describe('agent loop with a permanent request failure', () => {
     const errorText = errors.join('');
     expect(errorText).toContain('Authentication failed (HTTP 401)');
     expect(errorText).toContain('/api-key');
+  });
+
+  test('a compaction failure is reported to the CLI and ends the turn', async () => {
+    // Compaction failing used to be logged only: no message on the error
+    // stream and no `end`, so the CLI's spinner never stopped at all.
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-compaction',
+    );
+    // Cross the 75% threshold so the loop takes the compaction branch.
+    (agent as unknown as { contextWindowUsed: number }).contextWindowUsed = (
+      agent as unknown as { contextWindow: number }
+    ).contextWindow;
+    let chatCalls = 0;
+    agent.client.chatCompletion = (async () => {
+      chatCalls += 1;
+      return { response: { data: Readable.from(['{}\\n']) }, systemError: false };
+    }) as unknown as typeof agent.client.chatCompletion;
+
+    const contents: string[] = [];
+    const errors: string[] = [];
+    let ended = false;
+    agent.on(ContentType.content, (chunk: string) => contents.push(chunk));
+    agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+    agent.on('end', () => {
+      ended = true;
+    });
+
+    await agent.message({ role: Role.user, content: 'hi' });
+
+    // The turn is over: reported, spinner cleared, no request attempted.
+    expect(chatCalls).toBe(0);
+    expect(ended).toBe(true);
+    expect(contents.join('')).toBe('');
+    expect(errors.join('')).toContain('context compaction failed');
+    expect(errors.join('')).toContain('summary request failed');
+  });
+
+  test('a 401 from the provider reaches the CLI and ends the turn', async () => {
+    // Full path through the real client: the HTTP status is classified as a
+    // permanent auth failure and the agent loop surfaces it. Stubbing either
+    // half would hide a break between them.
+    let posts = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch: (req: Request) => {
+        if (req.method === 'POST') {
+          posts += 1;
+          return new Response('{"error":"unauthorized"}', {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response('not found', { status: 404 });
+      },
+    });
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'bad-key' },
+        'test-session-auth-e2e',
+      );
+      const errors: string[] = [];
+      let ended = false;
+      agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
+      agent.on('end', () => {
+        ended = true;
+      });
+
+      await agent.message({ role: Role.user, content: 'hi' });
+
+      // One attempt, the message in English naming the fix, spinner cleared.
+      expect(posts).toBe(1);
+      expect(ended).toBe(true);
+      const errorText = errors.join('');
+      expect(errorText).toContain('Authentication failed (HTTP 401)');
+      expect(errorText).toContain('/api-key');
+    } finally {
+      server.stop();
+    }
   });
 
   test('a permanent failure is reported once, not retried', async () => {
