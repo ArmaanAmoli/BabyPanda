@@ -38,6 +38,7 @@ export type BackgroundChoice = 'auto' | 'dark' | 'light';
  * than decorating.
  */
 export type TokenKind =
+	| 'codespan'
 	| 'keyword'
 	| 'string'
 	| 'comment'
@@ -292,6 +293,9 @@ function foregroundCode(color: Rgb, level: ColorLevel): string {
 // ---------------------------------------------------------------------------
 
 const DARK_TOKENS: Record<TokenKind, Rgb> = {
+	// Inline code is the one coloured thing in prose. It has to stand apart
+	// from the terminal's foreground without becoming a highlight.
+	codespan: {r: 0x56, g: 0xb6, b: 0xc2},
 	keyword: {r: 0xc6, g: 0x78, b: 0xdd},
 	string: {r: 0x98, g: 0xc3, b: 0x79},
 	comment: {r: 0x7d, g: 0x85, b: 0x90},
@@ -307,6 +311,7 @@ const DARK_TOKENS: Record<TokenKind, Rgb> = {
 };
 
 const LIGHT_TOKENS: Record<TokenKind, Rgb> = {
+	codespan: {r: 0x0e, g: 0x74, b: 0x90},
 	keyword: {r: 0x82, g: 0x50, b: 0xdf},
 	string: {r: 0x11, g: 0x63, b: 0x29},
 	comment: {r: 0x6e, g: 0x77, b: 0x81},
@@ -323,6 +328,7 @@ const LIGHT_TOKENS: Record<TokenKind, Rgb> = {
 
 /** The 16-colour stand-in for each token class. */
 const ANSI16_TOKENS: Record<TokenKind, string> = {
+	codespan: '36',
 	keyword: '35',
 	string: '32',
 	comment: '90',

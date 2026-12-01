@@ -15,7 +15,12 @@
 import {marked} from 'marked';
 import type {Token, Tokens} from 'marked';
 import wcwidth from 'ts-wcwidth';
-import type {MarkdownAttribute, MarkdownTheme, SurfaceKind} from './theme';
+import type {
+	MarkdownAttribute,
+	MarkdownTheme,
+	SurfaceKind,
+	TokenKind,
+} from './theme';
 import {highlightCode} from './highlight';
 import {visibleWidth, wrapCodeLine} from './ansi';
 
@@ -32,6 +37,8 @@ interface Span {
 	readonly text: string;
 	readonly attrs: readonly MarkdownAttribute[];
 	readonly surface: SurfaceKind | null;
+	/** Foreground colour from the syntax palette, for inline code. */
+	readonly token?: TokenKind;
 	/** A hard line break, which wrapping must honour rather than fill. */
 	readonly hardBreak?: boolean;
 }
@@ -76,6 +83,7 @@ interface Atom {
 	readonly width: number;
 	readonly attrs: readonly MarkdownAttribute[];
 	readonly surface: SurfaceKind | null;
+	readonly token?: TokenKind;
 	readonly hardBreak: boolean;
 }
 
@@ -131,20 +139,17 @@ export function renderMarkdown(
 						...inlineSpans(token.tokens, [...attrs, 'strike'], surface),
 					);
 					break;
-				case 'codespan': {
-					// One space of padding each side is what makes a chip read
-					// as an object rather than as coloured text. Content that
-					// already carries whitespace keeps it instead of doubling.
-					const text = token.text.replace(/\n/g, ' ');
-					const lead = /^\s/.test(text) ? '' : ' ';
-					const trail = /\s$/.test(text) ? '' : ' ';
+				case 'codespan':
+					// Inline code is told apart by its colour, not by a tinted
+					// background: a chip behind every identifier reads as noise
+					// once there are more than a couple of them on a line.
 					spans.push({
-						text: `${lead}${text}${trail}`,
+						text: token.text.replace(/\n/g, ' '),
 						attrs,
-						surface: 'chip',
+						surface: null,
+						token: 'codespan',
 					});
 					break;
-				}
 				case 'link': {
 					const label = inlineSpans(
 						token.tokens,
@@ -216,6 +221,7 @@ export function renderMarkdown(
 					width: 0,
 					attrs: span.attrs,
 					surface: span.surface,
+					token: span.token,
 					hardBreak: true,
 				});
 				continue;
@@ -227,6 +233,7 @@ export function renderMarkdown(
 					width: Math.max(0, wcwidth(ch)),
 					attrs: span.attrs,
 					surface: span.surface,
+					token: span.token,
 					hardBreak: false,
 				});
 			}
@@ -238,9 +245,10 @@ export function renderMarkdown(
 	function styleKey(
 		attrs: readonly MarkdownAttribute[],
 		surface: SurfaceKind | null,
+		token: TokenKind | undefined,
 	) {
-		if (attrs.length === 0 && surface == null) return '';
-		return `${[...attrs].sort().join(',')}|${surface ?? ''}`;
+		if (attrs.length === 0 && surface == null && token == null) return '';
+		return `${[...attrs].sort().join(',')}|${surface ?? ''}|${token ?? ''}`;
 	}
 
 	function renderAtoms(atoms: readonly Atom[], indent: number): string {
@@ -248,10 +256,10 @@ export function renderMarkdown(
 		let openKey = '';
 
 		for (const atom of atoms) {
-			const key = styleKey(atom.attrs, atom.surface);
+			const key = styleKey(atom.attrs, atom.surface, atom.token);
 			if (key !== openKey) {
 				if (openKey !== '') out += theme.reset;
-				out += openingFor(atom.attrs, atom.surface);
+				out += openingFor(atom.attrs, atom.surface, atom.token);
 				openKey = key;
 			}
 			out += atom.ch;
@@ -264,10 +272,12 @@ export function renderMarkdown(
 	function openingFor(
 		attrs: readonly MarkdownAttribute[],
 		surface: SurfaceKind | null,
+		token: TokenKind | undefined,
 	): string {
 		let out = '';
 		for (const attr of attrs) out += theme.attributes[attr];
 		if (surface != null) out += theme.surface(surface);
+		if (token != null) out += theme.token(token);
 		return out;
 	}
 
@@ -496,46 +506,23 @@ export function renderMarkdown(
 		lang: string | undefined,
 		indent: number,
 	) {
-		const inner = Math.max(1, width - indent - 2);
-		const lines = highlightCode(code, lang, theme);
-		const surface = theme.surface('band');
-
-		if (surface === '') {
-			// No tinted background available: a dim gutter carries the shape of
-			// the block instead of a band.
-			if (lang != null && lang !== '') {
-				out.push(
-					`${' '.repeat(indent)}${theme.attributes.dim}${lang}${theme.reset}`,
-				);
-			}
-			for (const line of lines) {
-				for (const chunk of wrapCodeLine(
-					expandTabs(line, indent + 2),
-					Math.max(1, width - indent - 2),
-				)) {
-					out.push(
-						`${' '.repeat(indent)}${theme.attributes.dim}\u2502${theme.reset} ${chunk}`,
-					);
-				}
-			}
-			return;
-		}
-
-		const bandRow = (content: string) =>
-			`${' '.repeat(indent)}${surface} ${content}${' '.repeat(
-				Math.max(0, inner - visibleWidth(content)),
-			)} ${theme.reset}`;
-
+		// A code block is told apart by its syntax palette and a dim gutter,
+		// not by a tinted background: a filled band behind a whole block is a
+		// large grey rectangle once the block is more than a few lines tall.
 		if (lang != null && lang !== '') {
 			out.push(
-				bandRow(`${theme.attributes.dim}${lang}${theme.resetForeground}`),
+				`${' '.repeat(indent)}${theme.attributes.dim}${lang}${theme.reset}`,
 			);
 		}
-		// The band's content starts one column in from its own left edge, so
-		// the tab stops are counted from there.
-		for (const line of lines) {
-			for (const chunk of wrapCodeLine(expandTabs(line, indent + 1), inner)) {
-				out.push(bandRow(chunk));
+		for (const line of highlightCode(code, lang, theme)) {
+			const expanded = expandTabs(line, indent + 2);
+			for (const chunk of wrapCodeLine(
+				expanded,
+				Math.max(1, width - indent - 2),
+			)) {
+				out.push(
+					`${' '.repeat(indent)}${theme.attributes.dim}\u2502${theme.reset} ${chunk}`,
+				);
 			}
 		}
 	}

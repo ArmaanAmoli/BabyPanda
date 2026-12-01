@@ -77,9 +77,9 @@ describe('renderMarkdown', () => {
 		}
 	});
 
-	test('prose never carries an explicit text colour', () => {
+	test('prose apart from inline code never carries an explicit text colour', () => {
 		const rows = render(
-			'# Title\n\nSome **bold** text with a `chip` and a [link](https://x.com).\n\n- a\n- b\n',
+			'# Title\n\nSome **bold** text and a [link](https://x.com).\n\n- a\n- b\n',
 		);
 		expect(rows.filter(row => TEXT_HUE.test(row))).toEqual([]);
 	});
@@ -94,15 +94,14 @@ describe('renderMarkdown', () => {
 		expect(row).toBe('plain words');
 	});
 
-	test('inline code is a padded chip', () => {
+	test('inline code is a distinct colour with no background', () => {
 		const [row] = render('use `npm run build` now');
-		expect(row).toContain(`${ESC}[48;2;`);
-		expect(plain([row!])[0]).toContain(' npm run build ');
+		expect(row).toBe(`use ${ESC}[38;2;86;182;194mnpm run build${ESC}[0m now`);
 	});
 
-	test('a chip keeps whitespace it already carries instead of doubling it', () => {
-		const [row] = render('a ` b ` c');
-		expect(plain([row!])[0]).toBe('a  b  c');
+	test('inline code is not padded', () => {
+		// CommonMark strips one space each side of the code span's content.
+		expect(plain(render('a ` b ` c'))).toEqual(['a b c']);
 	});
 
 	test('a link is underlined and shows where it goes', () => {
@@ -176,14 +175,12 @@ describe('renderMarkdown', () => {
 		expect(row).toBe(`${ESC}[2m${'\u2500'.repeat(40)}${ESC}[0m`);
 	});
 
-	test('a code block is a band that spans the width', () => {
+	test('a code block is a dim gutter and a language label, with no background', () => {
 		const rows = render('```ts\nconst x = 1;\n```', 40);
-		// the language label plus the one code row
 		expect(rows).toHaveLength(2);
-		for (const row of rows) {
-			expect(visibleWidth(row)).toBe(40);
-			expect(row).toContain(`${ESC}[48;2;`);
-		}
+		expect(rows[0]).toBe(`${ESC}[2mts${ESC}[0m`);
+		expect(rows[1]).toContain(`${ESC}[2m\u2502${ESC}[0m`);
+		expect(rows.join('')).not.toContain(`${ESC}[48;`);
 	});
 
 	test('a code block without a language has no label row', () => {
@@ -193,15 +190,20 @@ describe('renderMarkdown', () => {
 	test('a long code line wraps instead of being cut', () => {
 		const rows = render('```\n' + 'x'.repeat(100) + '\n```', 30);
 		expect(rows.length).toBeGreaterThan(3);
-		// The band's padding sits between the wrapped chunks, so the check is
-		// on the characters rather than on the joined rows.
-		expect(plain(rows).join('').replace(/ /g, '')).toContain('x'.repeat(100));
+		// The gutter sits between the wrapped chunks, so the check is on the
+		// characters rather than on the joined rows.
+		expect(
+			plain(rows)
+				.join('')
+				.replace(/[ \u2502]/g, ''),
+		).toBe('x'.repeat(100));
 	});
 
-	test('an unknown language still gets a band', () => {
+	test('an unknown language still gets a labelled block', () => {
 		const rows = render('```rust\nfn main() {}\n```', 40);
-		expect(rows[0]).toContain(`${ESC}[48;2;`);
-		expect(plain(rows)[0]).toContain('rust');
+		expect(plain(rows)[0]).toBe('rust');
+		expect(rows[1]).toContain(`${ESC}[2m\u2502${ESC}[0m`);
+		expect(rows.join('')).not.toContain(`${ESC}[48;`);
 	});
 
 	test('a table is a grid with a bold header', () => {
@@ -265,18 +267,19 @@ describe('tabs', () => {
 		const rows = render('```\n\tconst x = 1;\n```', 40);
 		expect(rows.join('')).not.toContain('\t');
 		// The fence has no language, so the one row is the code itself.
-		expect(plain(rows)[0]!.trimEnd()).toBe('  const x = 1;');
+		expect(plain(rows)[0]!.trimEnd()).toBe('\u2502   const x = 1;');
 	});
 
 	test('a tab stop is counted from the column the code starts at', () => {
-		// Two tabs from column one advance to column two and then four; the
-		// band's own leading space accounts for the fifth column.
-		expect(plain(render('```\n\t\tx\n```', 40))[0]!.trimEnd()).toBe('    x');
+		// Two tabs from the gutter's column advance to column four and six.
+		expect(plain(render('```\n\t\tx\n```', 40))[0]!.trimEnd()).toBe(
+			'\u2502     x',
+		);
 	});
 
-	test('deeply indented code keeps the band the full width', () => {
+	test('deeply indented code never runs past the width', () => {
 		const rows = render('```\n' + '\t'.repeat(8) + 'const x = 1;\n```', 40);
-		for (const row of rows) expect(visibleWidth(row)).toBe(40);
+		for (const row of rows) expect(visibleWidth(row)).toBeLessThanOrEqual(40);
 	});
 
 	test('a tab in prose is expanded too', () => {
@@ -316,7 +319,7 @@ describe('wrapping', () => {
 		}
 	});
 
-	test('a chip keeps one space of padding on each side', () => {
-		expect(plain(render('use `npm` now'))).toEqual(['use  npm  now']);
+	test('inline code is not padded, so wrapping does not double its spaces', () => {
+		expect(plain(render('use `npm` now'))).toEqual(['use npm now']);
 	});
 });
