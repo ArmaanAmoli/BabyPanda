@@ -6,7 +6,7 @@ import {
   normalizeSessionName,
   untitledSessionNameNumber,
 } from '@baby-panda/utils';
-import { asc, desc, eq, and, ne, gt, gte } from 'drizzle-orm';
+import { asc, desc, eq, and, ne, gt, gte, isNull } from 'drizzle-orm';
 import { ulid } from 'ulid';
 interface APIProvider {
   provider: string;
@@ -261,7 +261,14 @@ export async function getSessionsByProjectDirectory(projectDirectory: string) {
   const sessions = await db
     .select()
     .from(Session)
-    .where(eq(Session.projectDirectory, projectDirectory));
+    .where(
+      and(
+        eq(Session.projectDirectory, projectDirectory),
+        // Subagent sessions are internal use-and-throw sessions. They must
+        // never appear in the user-facing session list or picker.
+        isNull(Session.parentSessionId),
+      ),
+    );
   return sessions;
 }
 
