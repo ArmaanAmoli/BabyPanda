@@ -209,3 +209,23 @@ describe('addSkill bullet', () => {
 		expect(bullet.target).toBe('deploy ~/.babypanda/skills/deploy/SKILL.md');
 	});
 });
+
+describe('subagent bullet', () => {
+	test('shows the purpose and prompt, and can expand the full prompt', () => {
+		const call: ToolCallEntry = {
+			id: 'sub-1',
+			name: 'sub_agent',
+			arguments: {
+				purpose: 'Explore',
+				prompt: 'Inspect the auth flow and report the entry points.',
+			},
+			status: 'running',
+		};
+		const bullet = buildBullets([call])[0]!;
+		expect(bullet.verb).toBe('spawning subagent');
+		expect(bullet.target).toBe(
+			'Explore · Inspect the auth flow and report the entry points.',
+		);
+		expect(bullet.expandable).toBe(true);
+	});
+});

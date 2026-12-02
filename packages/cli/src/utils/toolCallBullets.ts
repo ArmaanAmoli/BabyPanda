@@ -94,6 +94,7 @@ const VERBS: Record<string, string> = {
 	list_notes: 'listing notes',
 	add_content_to_memory: 'updating memory',
 	addSkill: 'adding skill',
+	sub_agent: 'spawning subagent',
 };
 
 function firstStringArg(args: Record<string, unknown>): string | undefined {
@@ -114,6 +115,17 @@ function addSkillTarget(args: Record<string, unknown>): string {
 		args['isGlobal'] === true ? '~/.babypanda/skills' : '.babypanda/skills';
 	const filePath = `${dir}/${name}/SKILL.md`;
 	return name.length > 0 ? `${name} ${filePath}` : filePath;
+}
+
+/**
+ * Target of a subagent bullet: its purpose followed by the prompt. The prompt
+ * is the part the user needs to recognise the work being delegated.
+ */
+function subAgentTarget(args: Record<string, unknown>): string {
+	const purpose =
+		typeof args['purpose'] === 'string' ? (args['purpose'] as string) : 'subagent';
+	const prompt = typeof args['prompt'] === 'string' ? (args['prompt'] as string) : '';
+	return prompt.length > 0 ? `${purpose} · ${prompt}` : purpose;
 }
 
 /** The most relevant argument to display as the bullet target. */
@@ -246,12 +258,14 @@ export function buildBullets(calls: ToolCallEntry[]): BulletView[] {
 					? `"${bulletTarget(call.arguments)}"`
 					: call.name === 'addSkill'
 						? addSkillTarget(call.arguments)
-						: bulletTarget(call.arguments),
+						: call.name === 'sub_agent'
+							? subAgentTarget(call.arguments)
+							: bulletTarget(call.arguments),
 			stats: formatStats(call.name, call, diffStats),
 			diffStats,
 			hasDiff: isFileMutation(call.name),
 			diffCallIds: isFileMutation(call.name) ? [call.id] : [],
-			expandable: call.name === 'shell',
+			expandable: call.name === 'shell' || call.name === 'sub_agent',
 			error: call.error,
 			indent,
 		});
