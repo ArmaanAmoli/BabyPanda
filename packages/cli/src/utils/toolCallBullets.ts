@@ -47,6 +47,18 @@ export function statusColor(status: ToolCallStatus): string {
 	return STATUS_RUNNING;
 }
 
+/** ANSI SGR codes for a slow blink. Ink has no `blink` prop. */
+const BLINK_ON = '\u001b[5m';
+const BLINK_OFF = '\u001b[25m';
+
+/**
+ * Glyph for one tool-call bullet. A running call blinks yellow; settled calls
+ * stay static. The batch root glyph is deliberately not affected.
+ */
+export function bulletGlyph(status: ToolCallStatus): string {
+	return status === 'running' ? `${BLINK_ON}●${BLINK_OFF}` : '●';
+}
+
 // ---------- row geometry (must match BulletRow in ToolCallMessage) ----------
 
 /** Indent of a child bullet under its batch root. */
@@ -123,8 +135,11 @@ function addSkillTarget(args: Record<string, unknown>): string {
  */
 function subAgentTarget(args: Record<string, unknown>): string {
 	const purpose =
-		typeof args['purpose'] === 'string' ? (args['purpose'] as string) : 'subagent';
-	const prompt = typeof args['prompt'] === 'string' ? (args['prompt'] as string) : '';
+		typeof args['purpose'] === 'string'
+			? (args['purpose'] as string)
+			: 'subagent';
+	const prompt =
+		typeof args['prompt'] === 'string' ? (args['prompt'] as string) : '';
 	return prompt.length > 0 ? `${purpose} · ${prompt}` : purpose;
 }
 

@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test';
-import {buildBullets} from './toolCallBullets';
+import {buildBullets, bulletGlyph} from './toolCallBullets';
 import {buildToolCallLayout} from './toolCallLayout';
 import type {ToolCallBatch, ToolCallEntry} from '../types';
 
@@ -227,5 +227,13 @@ describe('subagent bullet', () => {
 			'Explore · Inspect the auth flow and report the entry points.',
 		);
 		expect(bullet.expandable).toBe(true);
+	});
+});
+
+describe('bullet glyph', () => {
+	test('a running bullet blinks; settled bullets do not', () => {
+		expect(bulletGlyph('running')).toBe('\u001b[5m●\u001b[25m');
+		expect(bulletGlyph('done')).toBe('●');
+		expect(bulletGlyph('failed')).toBe('●');
 	});
 });
