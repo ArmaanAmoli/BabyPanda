@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ToolNameSchema, type ToolName } from '@baby-panda/types';
+import { SubAgentPurposeSchema, ToolNameSchema, type ToolName } from '@baby-panda/types';
 
 export interface ModelTool {
   type: 'function';
@@ -387,6 +387,32 @@ export const baseTools: ModelTool[] = [
           },
         },
         required: ['name', 'description', 'content'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'sub_agent',
+      description:
+        'Spawn a specialized subagent to independently handle a scoped task and return its findings or result. Use Explore for read-only codebase investigation, Plan for designing an implementation approach, and General for tasks that may require broader tools.',
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: {
+            type: 'string',
+            description:
+              'Complete instructions for the subagent. Include the objective, relevant context and file paths, constraints, and the exact output expected. The subagent cannot ask follow-up questions, so provide all information it needs.',
+          },
+          purpose: {
+            type: 'string',
+            enum: SubAgentPurposeSchema.options,
+            description:
+              'The subagent specialization. Explore investigates and reports findings without modifying files; Plan develops a practical implementation plan; General handles broader tasks that may require the full toolset.',
+          },
+        },
+        required: ['prompt', 'purpose'],
         additionalProperties: false,
       },
     },

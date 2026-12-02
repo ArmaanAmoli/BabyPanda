@@ -26,6 +26,7 @@ export const TOOL_NAMES = [
   'addSkill',
   'web_search',
   'get_web_page',
+  'sub_agent',
 ] as const;
 
 export const ToolNameSchema = z.enum(TOOL_NAMES);
@@ -419,6 +420,35 @@ export const WebSearchSchema = z.object({
 export const GetWebPageSchema = z.object({
   url: z.array(z.string()),
 });
+
+const subAgentPurposes = ['Explore', 'Plan', 'General'] as const;
+export const SubAgentPurposeSchema = z.enum(subAgentPurposes);
+export type SubAgentPurpose = z.infer<typeof SubAgentPurposeSchema>;
+
+export const SubAgentSchema = z.object({
+  prompt: z.string(),
+  purpose: SubAgentPurposeSchema,
+});
+export type SubAgent = z.infer<typeof SubAgentSchema>;
+
+/**
+ * The complete result collected from a subagent run. Content and reasoning
+ * contain every streamed chunk in order; tool calls and results preserve the
+ * work the subagent performed before it produced its final answer.
+ */
+export const SubAgentResultSchema = z.object({
+  purpose: SubAgentPurposeSchema,
+  prompt: z.string(),
+  model: z.string(),
+  content: z.string(),
+  reasoning: z.string(),
+  toolCalls: z.array(WsToolCallRequestSchema),
+  toolResults: z.array(WsToolResultEventSchema),
+  errors: z.array(z.string()),
+  completed: z.boolean(),
+  success: z.boolean(),
+});
+export type SubAgentResult = z.infer<typeof SubAgentResultSchema>;
 
 export const ToolContentFrontEndSchema = z.object({ name: ToolNameSchema, argument: z.unknown() });
 
