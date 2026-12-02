@@ -6,6 +6,7 @@ import { ProvidersEnum } from './config/models';
 const persistedMessages: { sessionId: string; content: string; role: Role }[] = [];
 const createdSessions: { id: string; parentSessionId?: string }[] = [];
 const deletedSessions: string[] = [];
+let failNextSubagentSessionCreation = false;
 
 // The agent module graph opens a real SQLite database at import time through
 // @baby-panda/db, so the module is mocked before the agent is imported. No
@@ -16,6 +17,10 @@ mock.module('@baby-panda/db', () => ({
   runMigrations: async () => {},
   syncWAL: async () => {},
   createSession: async (parentSessionId?: string) => {
+    if (failNextSubagentSessionCreation) {
+      failNextSubagentSessionCreation = false;
+      throw new Error('session creation failed');
+    }
     const id = `test-subagent-session-${createdSessions.length + 1}`;
     createdSessions.push({ id, parentSessionId });
     return id;
@@ -548,6 +553,259 @@ describe('subagent tool results', () => {
       expect(storedToolMessage?.sessionId).toBe('test-session-subagent-result');
       // Use-and-throw: the subagent session is deleted once its run is done.
       expect(deletedSessions).toEqual([subAgentSession.id]);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('runs multiple subagent calls concurrently with Promise.allSettled', async () => {
+    persistedMessages.length = 0;
+    createdSessions.length = 0;
+    deletedSessions.length = 0;
+    let activeSubagentRequests = 0;
+    let maxActiveSubagentRequests = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as {
+          messages?: { role?: string; content?: unknown }[];
+        };
+        const messages = body.messages ?? [];
+
+        if (messages.some((message) => message.role === 'tool')) {
+          return sseResponse([
+            {
+              choices: [
+                {
+                  delta: { content: 'Parent received both subagent results.' },
+                  finish_reason: 'stop',
+                },
+              ],
+            },
+          ]);
+        }
+
+        if (
+          messages.some(
+            (message) =>
+              message.role === 'system' &&
+              typeof message.content === 'string' &&
+              message.content.includes('You are an Explore subagent.'),
+          )
+        ) {
+          activeSubagentRequests += 1;
+          maxActiveSubagentRequests = Math.max(maxActiveSubagentRequests, activeSubagentRequests);
+          // Hold both subagent requests open so the test can prove they overlap.
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          activeSubagentRequests -= 1;
+          const prompt =
+            [...messages].reverse().find((message) => message.role === 'user')?.content ?? '';
+          return sseResponse([
+            {
+              choices: [
+                { delta: { content: `Subagent finished: ${prompt}` }, finish_reason: 'stop' },
+              ],
+            },
+          ]);
+        }
+
+        return sseResponse([
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call-subagent-1',
+                      type: 'function',
+                      function: {
+                        name: 'sub_agent',
+                        arguments: JSON.stringify({ purpose: 'Explore', prompt: 'first task' }),
+                      },
+                    },
+                    {
+                      index: 1,
+                      id: 'call-subagent-2',
+                      type: 'function',
+                      function: {
+                        name: 'sub_agent',
+                        arguments: JSON.stringify({ purpose: 'Explore', prompt: 'second task' }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: null,
+              },
+            ],
+          },
+          { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+        ]);
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-concurrent-subagents',
+      );
+      await agent.init();
+      await agent.message({ role: Role.user, content: 'Run two subagents.' });
+
+      // Both subagent sessions are created, used, and deleted.
+      expect(createdSessions).toHaveLength(2);
+      expect(deletedSessions).toHaveLength(2);
+      expect([...deletedSessions].sort()).toEqual(
+        [...createdSessions.map((session) => session.id)].sort(),
+      );
+      for (const session of createdSessions) {
+        expect(session.parentSessionId).toBe('test-session-concurrent-subagents');
+      }
+
+      // Both structured results are persisted under the parent session.
+      for (const [callId, prompt] of [
+        ['call-subagent-1', 'first task'],
+        ['call-subagent-2', 'second task'],
+      ] as const) {
+        const storedToolMessage = persistedMessages.find(
+          (message) => message.role === Role.tool && message.content.includes(callId),
+        );
+        expect(storedToolMessage).toBeDefined();
+        expect(storedToolMessage?.sessionId).toBe('test-session-concurrent-subagents');
+        const toolRecord = JSON.parse(storedToolMessage!.content) as { content: string };
+        const result = JSON.parse(toolRecord.content) as { content: string; success: boolean };
+        expect(result.content).toBe(`Subagent finished: ${prompt}`);
+        expect(result.success).toBe(true);
+      }
+
+      // The two subagent requests overlapped, proving they were not serialized.
+      expect(maxActiveSubagentRequests).toBe(2);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a rejected subagent run still records a failed tool result', async () => {
+    persistedMessages.length = 0;
+    createdSessions.length = 0;
+    deletedSessions.length = 0;
+    failNextSubagentSessionCreation = true;
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as {
+          messages?: { role?: string; content?: unknown }[];
+        };
+        const messages = body.messages ?? [];
+
+        if (messages.some((message) => message.role === 'tool')) {
+          return sseResponse([
+            {
+              choices: [
+                {
+                  delta: { content: 'Parent handled both subagent outcomes.' },
+                  finish_reason: 'stop',
+                },
+              ],
+            },
+          ]);
+        }
+
+        if (
+          messages.some(
+            (message) =>
+              message.role === 'system' &&
+              typeof message.content === 'string' &&
+              message.content.includes('You are an Explore subagent.'),
+          )
+        ) {
+          return sseResponse([
+            {
+              choices: [
+                { delta: { content: 'Subagent finished: second task' }, finish_reason: 'stop' },
+              ],
+            },
+          ]);
+        }
+
+        return sseResponse([
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call-subagent-rejected',
+                      type: 'function',
+                      function: {
+                        name: 'sub_agent',
+                        arguments: JSON.stringify({ purpose: 'Explore', prompt: 'first task' }),
+                      },
+                    },
+                    {
+                      index: 1,
+                      id: 'call-subagent-ok',
+                      type: 'function',
+                      function: {
+                        name: 'sub_agent',
+                        arguments: JSON.stringify({ purpose: 'Explore', prompt: 'second task' }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: null,
+              },
+            ],
+          },
+          { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+        ]);
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-subagent-rejection',
+      );
+      await agent.init();
+      await agent.message({ role: Role.user, content: 'Run two subagents.' });
+
+      // Only the second subagent got far enough to create a session.
+      expect(createdSessions).toHaveLength(1);
+      expect(deletedSessions).toHaveLength(1);
+
+      const rejectedResultMessage = persistedMessages.find(
+        (message) =>
+          message.role === Role.tool && message.content.includes('call-subagent-rejected'),
+      );
+      expect(rejectedResultMessage).toBeDefined();
+      expect(rejectedResultMessage?.sessionId).toBe('test-session-subagent-rejection');
+      const rejectedRecord = JSON.parse(rejectedResultMessage!.content) as {
+        content: string;
+        success: boolean;
+      };
+      expect(rejectedRecord.success).toBe(false);
+      expect(rejectedRecord.content).toContain(
+        'Subagent execution failed before producing a result',
+      );
+      expect(rejectedRecord.content).toContain('session creation failed');
+
+      const okResultMessage = persistedMessages.find(
+        (message) => message.role === Role.tool && message.content.includes('call-subagent-ok'),
+      );
+      expect(okResultMessage).toBeDefined();
+      const okToolRecord = JSON.parse(okResultMessage!.content) as {
+        content: string;
+        success: boolean;
+      };
+      const okResult = JSON.parse(okToolRecord.content) as {
+        content: string;
+        success: boolean;
+      };
+      expect(okToolRecord.success).toBe(true);
+      expect(okResult.success).toBe(true);
+      expect(okResult.content).toBe('Subagent finished: second task');
     } finally {
       server.stop();
     }

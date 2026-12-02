@@ -1,0 +1,155 @@
+import {
+  ContentType,
+  Role,
+  SubAgentSchema,
+  type SubAgentResult,
+  type UserPermission,
+  type WsToolCallRequest,
+  type WsToolCallStats,
+  type WsToolPageResult,
+  type WsToolResultEvent,
+} from '@baby-panda/types';
+import { createSession, deleteSession } from '@baby-panda/db';
+import type { BabyPandaAgent } from '../agent';
+import type { Tool } from '../types';
+
+/** Persists a tool result and emits the CLI event for it. */
+export type PersistToolResult = (
+  call: Tool,
+  content: string,
+  success: boolean,
+  error: string | undefined,
+  before: string | null | undefined,
+  stats: WsToolCallStats | undefined,
+  pages: WsToolPageResult[] | undefined,
+) => Promise<void>;
+
+export interface ExecuteSubAgentCallOptions {
+  parent: BabyPandaAgent;
+  call: Tool;
+  persistAndEmitResult: PersistToolResult;
+}
+
+/** Renders any thrown value as a one-line message for the transcript. */
+function errorToString(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+/**
+ * Executes one `sub_agent` tool call.
+ *
+ * This is a standalone async function so several subagent calls from the same
+ * assistant message can be started together with `Promise.all`.
+ */
+export async function executeSubAgentCall({
+  parent,
+  call,
+  persistAndEmitResult,
+}: ExecuteSubAgentCallOptions): Promise<void> {
+  const args = SubAgentSchema.safeParse(call.arguments);
+  if (!args.success) {
+    const errorMessage = `Invalid sub_agent arguments: ${args.error.message}`;
+    await persistAndEmitResult(
+      call,
+      errorMessage,
+      false,
+      errorMessage,
+      undefined,
+      undefined,
+      undefined,
+    );
+    return;
+  }
+
+  // Import lazily: the subagent extends the base agent, so a static import
+  // would evaluate the subclass before the base class binding is initialized.
+  const { BabyPandaSubAgent } = await import('./main');
+  // A subagent owns its session row, with this agent's session stored as its
+  // parent.
+  const subAgentSessionId = await createSession(parent.sessionId);
+  const subagent = new BabyPandaSubAgent({
+    parent,
+    purpose: args.data.purpose,
+    sessionId: subAgentSessionId,
+  });
+  const result: SubAgentResult = {
+    purpose: args.data.purpose,
+    prompt: args.data.prompt,
+    model: subagent.model,
+    content: '',
+    reasoning: '',
+    toolCalls: [],
+    toolResults: [],
+    errors: [],
+    completed: false,
+    success: false,
+  };
+
+  subagent.on(ContentType.content, (chunk: string) => {
+    result.content += chunk;
+  });
+  subagent.on(ContentType.reasoning_content, (chunk: string) => {
+    result.reasoning += chunk;
+  });
+  subagent.on(ContentType.tool_call, (calls: WsToolCallRequest[]) => {
+    result.toolCalls.push(...calls);
+  });
+  subagent.on(ContentType.tool_result, (event: WsToolResultEvent) => {
+    result.toolResults.push(event);
+  });
+  subagent.on(ContentType.error, (error: string) => {
+    result.errors.push(error);
+  });
+  subagent.on('end', () => {
+    result.completed = true;
+  });
+  // Permission prompts are answered through the parent agent, so relay the
+  // request and forward the user's decision to the subagent below.
+  subagent.on(ContentType.permission, (permission: UserPermission) => {
+    parent.emit(ContentType.permission, permission);
+  });
+
+  parent.registerActiveSubAgent(subagent);
+  try {
+    await subagent.init();
+    await subagent.message({
+      role: Role.user,
+      content: args.data.prompt,
+    });
+  } catch (error) {
+    result.errors.push(errorToString(error));
+  } finally {
+    parent.unregisterActiveSubAgent(subagent);
+    // Subagents are use-and-throw: drop their session row and messages as soon
+    // as their run finishes. Message rows cascade from the session row.
+    try {
+      await deleteSession(subAgentSessionId);
+    } catch (error) {
+      result.errors.push(
+        `Subagent finished, but its session could not be deleted: ${errorToString(error)}`,
+      );
+    }
+  }
+
+  if (!result.completed && result.errors.length === 0) {
+    result.errors.push('Subagent ended without producing a complete result.');
+  }
+  result.success = result.completed && result.errors.length === 0;
+  const resultContent = JSON.stringify(result);
+  const resultError = result.success ? undefined : result.errors.join('\n') || 'Subagent failed.';
+  await persistAndEmitResult(
+    call,
+    resultContent,
+    result.success,
+    resultError,
+    undefined,
+    undefined,
+    undefined,
+  );
+}
