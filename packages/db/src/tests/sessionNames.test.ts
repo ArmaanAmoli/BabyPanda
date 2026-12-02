@@ -195,4 +195,32 @@ describe('session names', () => {
     // numbering is per directory, so the other project starts again at one
     expect(byId.get('01OTHER')).toBe('untitled-1');
   });
+
+  test('subagent sessions are hidden from the project session list', () => {
+    const { home, dispose } = temporaryHome();
+    temporaryHomes.push({ home, dispose });
+
+    const result = runInFreshProcess<{
+      parent: string;
+      subagent: string;
+      listedIds: string[];
+    }>(
+      home,
+      `
+        await database.runMigrations();
+        const parent = await database.createSession();
+        const subagent = await database.createSession(parent);
+        const sessions = await database.getSessionsByProjectDirectory(process.cwd());
+        console.log(JSON.stringify({
+          parent,
+          subagent,
+          listedIds: sessions.map(session => session.id),
+        }));
+        database.closeDatabase();
+      `,
+    );
+
+    expect(result.listedIds).toEqual([result.parent]);
+    expect(result.listedIds).not.toContain(result.subagent);
+  });
 });

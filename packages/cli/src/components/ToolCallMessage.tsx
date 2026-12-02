@@ -13,6 +13,7 @@ import {
 	COMMAND_GAP,
 } from '../utils/toolCallLayout';
 import {
+	bulletGlyph,
 	bulletTargetMax,
 	statusColor,
 	type BulletView,
@@ -181,7 +182,9 @@ export function ToolCallMessage({
 				flexShrink={0}
 				paddingLeft={bullet.indent}
 			>
-				<Text color={statusColor(bullet.status)}>●</Text>
+				<Text color={statusColor(bullet.status)}>
+					{bulletGlyph(bullet.status)}
+				</Text>
 				<Text> </Text>
 				<Text color={TEXT_WHITE} wrap="truncate">
 					{bullet.verb}

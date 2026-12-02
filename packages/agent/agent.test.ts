@@ -3,6 +3,10 @@ import { Readable } from 'node:stream';
 import { ContentType, Role, type MessagesArray } from '@baby-panda/types';
 import { ProvidersEnum } from './config/models';
 
+const persistedMessages: { sessionId: string; content: string; role: Role }[] = [];
+const createdSessions: { id: string; parentSessionId?: string }[] = [];
+const deletedSessions: string[] = [];
+
 // The agent module graph opens a real SQLite database at import time through
 // @baby-panda/db, so the module is mocked before the agent is imported. No
 // test here ever touches the real database or the real NVIDIA API.
@@ -11,8 +15,15 @@ mock.module('@baby-panda/db', () => ({
     fn(...(args as never[])),
   runMigrations: async () => {},
   syncWAL: async () => {},
-  createSession: async () => ({}),
-  createMessage: async () => ({}),
+  createSession: async (parentSessionId?: string) => {
+    const id = `test-subagent-session-${createdSessions.length + 1}`;
+    createdSessions.push({ id, parentSessionId });
+    return id;
+  },
+  createMessage: async (sessionId: string, content: string, role: Role) => {
+    persistedMessages.push({ sessionId, content, role });
+    return {};
+  },
   getMessages: async () => [],
   addProvider: async () => ({}),
   getProviders: async () => [],
@@ -26,7 +37,10 @@ mock.module('@baby-panda/db', () => ({
   getMostRecentCompactionSummary: async () => undefined,
   getMessagesForSummary: async () => [],
   getWebApiKeys: async () => [],
-  deleteSession: async () => ({}),
+  deleteSession: async (sessionId: string) => {
+    deletedSessions.push(sessionId);
+    return {};
+  },
   closeDatabase: () => {},
 }));
 
@@ -392,5 +406,150 @@ describe('images and a model that cannot take them', () => {
     expect(sent.some((message) => Array.isArray(message.content))).toBe(true);
     const history = (agent as unknown as { messages: MessagesArray }).messages;
     expect(history.some((message) => Array.isArray(message.content))).toBe(true);
+  });
+});
+
+describe('subagent tool results', () => {
+  function sseResponse(payloads: Record<string, unknown>[]): Response {
+    const body =
+      payloads.map((payload) => `data: ${JSON.stringify(payload)}\n\n`).join('') +
+      'data: [DONE]\n\n';
+    return new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  }
+
+  test('collects every subagent reply and persists it as structured tool-result JSON', async () => {
+    persistedMessages.length = 0;
+    createdSessions.length = 0;
+    deletedSessions.length = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as {
+          messages?: { role?: string; content?: unknown }[];
+        };
+        const messages = body.messages ?? [];
+
+        if (messages.some((message) => message.role === 'tool')) {
+          return sseResponse([
+            {
+              choices: [
+                {
+                  delta: { content: 'Parent received the subagent result.' },
+                  finish_reason: 'stop',
+                },
+              ],
+            },
+          ]);
+        }
+
+        if (
+          messages.some(
+            (message) =>
+              message.role === 'system' &&
+              typeof message.content === 'string' &&
+              message.content.includes('You are an Explore subagent.'),
+          )
+        ) {
+          return sseResponse([
+            {
+              choices: [
+                { delta: { reasoning_content: 'Inspecting the project.' }, finish_reason: null },
+              ],
+            },
+            { choices: [{ delta: { content: 'Found ' }, finish_reason: null }] },
+            { choices: [{ delta: { content: 'the answer.' }, finish_reason: 'stop' }] },
+          ]);
+        }
+
+        const argumentsJson = JSON.stringify({
+          purpose: 'Explore',
+          prompt: 'Inspect the project and report what you find.',
+        });
+        return sseResponse([
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call-subagent',
+                      type: 'function',
+                      function: {
+                        name: 'sub_agent',
+                        arguments: argumentsJson,
+                      },
+                    },
+                  ],
+                },
+                finish_reason: null,
+              },
+            ],
+          },
+          { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+        ]);
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-subagent-result',
+      );
+      await agent.init();
+      await agent.message({ role: Role.user, content: 'Delegate this to an Explore subagent.' });
+
+      const storedToolMessage = persistedMessages.find(
+        (message) => message.role === Role.tool && message.content.includes('call-subagent'),
+      );
+      expect(storedToolMessage).toBeDefined();
+
+      const toolRecord = JSON.parse(storedToolMessage!.content) as { content: string };
+      const result = JSON.parse(toolRecord.content) as {
+        purpose: string;
+        prompt: string;
+        content: string;
+        reasoning: string;
+        toolCalls: unknown[];
+        toolResults: unknown[];
+        errors: string[];
+        completed: boolean;
+        success: boolean;
+      };
+      expect(result.purpose).toBe('Explore');
+      expect(result.prompt).toBe('Inspect the project and report what you find.');
+      expect(result.content).toBe('Found the answer.');
+      expect(result.reasoning).toBe('Inspecting the project.');
+      expect(result.toolCalls).toEqual([]);
+      expect(result.toolResults).toEqual([]);
+      expect(result.errors).toEqual([]);
+      expect(result.completed).toBe(true);
+      expect(result.success).toBe(true);
+
+      // The subagent gets its own session row, with the parent session id kept
+      // as `parentSessionId`.
+      expect(createdSessions).toHaveLength(1);
+      const subAgentSession = createdSessions[0]!;
+      expect(subAgentSession.parentSessionId).toBe('test-session-subagent-result');
+      expect(subAgentSession.id).not.toBe('test-session-subagent-result');
+      expect(
+        persistedMessages.some(
+          (message) => message.sessionId === subAgentSession.id && message.role === Role.user,
+        ),
+      ).toBe(true);
+      expect(
+        persistedMessages.some(
+          (message) => message.sessionId === subAgentSession.id && message.role === Role.assistant,
+        ),
+      ).toBe(true);
+      expect(storedToolMessage?.sessionId).toBe('test-session-subagent-result');
+      // Use-and-throw: the subagent session is deleted once its run is done.
+      expect(deletedSessions).toEqual([subAgentSession.id]);
+    } finally {
+      server.stop();
+    }
   });
 });

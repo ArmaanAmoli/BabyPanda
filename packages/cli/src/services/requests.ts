@@ -2,7 +2,7 @@ import app, {getServerPort} from '@baby-panda/server';
 // import type {APIProvider, Session} from '../types';
 import {ContentType, LogType, Role} from '@baby-panda/types';
 import type {ApiKeyType} from '@baby-panda/types';
-import {EXA_ENDPOINT, EXA_PROVIDER} from '@baby-panda/types';
+import {EXA_ENDPOINT, EXA_PROVIDER, ToolNameSchema} from '@baby-panda/types';
 import type {ReasoningEffort} from '@baby-panda/types';
 import type {ChatMessage, ToolCallBatch, ToolCallEntry} from '../types';
 import {encodeToolCallBatch} from '../types';
@@ -349,9 +349,10 @@ function buildChatMessages(messagesList: unknown[]): ChatMessage[] {
 					calls: toolCalls.map((rawCall, callIndex) => {
 						const call = (rawCall ?? {}) as Record<string, unknown>;
 						const fn = (call.function ?? {}) as Record<string, unknown>;
+						const parsedName = ToolNameSchema.safeParse(fn.name);
 						return {
 							id: typeof call.id === 'string' ? call.id : `call-${callIndex}`,
-							name: typeof fn.name === 'string' ? fn.name : 'unknown',
+							name: parsedName.success ? parsedName.data : 'unknown',
 							arguments: parseToolCallArguments(fn.arguments),
 							status: 'running' as const,
 						};

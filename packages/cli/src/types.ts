@@ -1,4 +1,4 @@
-import type {ContentType, Role} from '@baby-panda/types';
+import type {ContentType, Role, ToolCallName} from '@baby-panda/types';
 import type {MutableRefObject, SetStateAction} from 'react';
 import React from 'react';
 import type {DOMElement} from 'ink';
@@ -100,7 +100,7 @@ export interface ToolPageResult {
 
 export interface ToolCallEntry {
 	id: string;
-	name: string;
+	name: ToolCallName;
 	arguments: Record<string, unknown>;
 	status: ToolCallStatus;
 	error?: string;

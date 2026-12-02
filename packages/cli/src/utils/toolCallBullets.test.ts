@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test';
-import {buildBullets} from './toolCallBullets';
+import {buildBullets, bulletGlyph} from './toolCallBullets';
 import {buildToolCallLayout} from './toolCallLayout';
 import type {ToolCallBatch, ToolCallEntry} from '../types';
 
@@ -207,5 +207,33 @@ describe('addSkill bullet', () => {
 		const bullet = buildBullets([call])[0]!;
 		expect(bullet.verb).toBe('adding skill');
 		expect(bullet.target).toBe('deploy ~/.babypanda/skills/deploy/SKILL.md');
+	});
+});
+
+describe('subagent bullet', () => {
+	test('shows the purpose and prompt, and can expand the full prompt', () => {
+		const call: ToolCallEntry = {
+			id: 'sub-1',
+			name: 'sub_agent',
+			arguments: {
+				purpose: 'Explore',
+				prompt: 'Inspect the auth flow and report the entry points.',
+			},
+			status: 'running',
+		};
+		const bullet = buildBullets([call])[0]!;
+		expect(bullet.verb).toBe('spawning subagent');
+		expect(bullet.target).toBe(
+			'Explore · Inspect the auth flow and report the entry points.',
+		);
+		expect(bullet.expandable).toBe(true);
+	});
+});
+
+describe('bullet glyph', () => {
+	test('a running bullet blinks; settled bullets do not', () => {
+		expect(bulletGlyph('running')).toBe('\u001b[5m●\u001b[25m');
+		expect(bulletGlyph('done')).toBe('●');
+		expect(bulletGlyph('failed')).toBe('●');
 	});
 });

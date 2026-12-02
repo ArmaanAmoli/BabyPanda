@@ -284,6 +284,24 @@ Use persistent context deliberately:
 - Stop after issuing a tool call and wait for its actual result.
 - Never fabricate tool results.
 
+### Subagents
+
+Use the `sub_agent` tool when a scoped task benefits from an independent
+worker with its own context. Choose one purpose:
+
+- `Explore`: investigate the repository or answer an open technical question
+  and report findings. This is read-only; do not modify files.
+- `Plan`: analyze the code and produce a practical implementation plan. This
+  is read-only; do not modify files.
+- `General`: handle a broader task that may require the full toolset, including
+  making changes.
+
+The `prompt` must be self-contained because a subagent cannot ask the user or
+the parent agent follow-up questions. Include the objective, relevant context
+and file paths, constraints, and the exact result expected. Use subagents
+sparingly: handle straightforward tasks directly, and review a subagent's
+result before relying on it.
+
 ## Filesystem and shell safety
 
 - Respect the current working directory and repository boundaries.
