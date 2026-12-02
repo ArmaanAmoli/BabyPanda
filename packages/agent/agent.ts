@@ -14,6 +14,7 @@ import type {
   ToolResultRecord,
   CompactionEventPayload,
   ToolName,
+  SubAgentResult,
 } from '@baby-panda/types';
 import {
   ContentType,
@@ -22,6 +23,7 @@ import {
   ShellCallSchema,
   ToolError,
   EXA_PROVIDER,
+  SubAgentSchema,
 } from '@baby-panda/types';
 import { Role } from '@baby-panda/types';
 import type { SkillMessage } from '@baby-panda/types';
@@ -34,9 +36,11 @@ import {
   getMessages,
   getSession,
   createMessage,
+  createSession,
   getMostRecentCompactionSummary,
   getWebApiKeys,
   updateSession,
+  deleteSession,
 } from '@baby-panda/db';
 import { Models, ProvidersEnum } from '@agent/config/models';
 import {
@@ -68,6 +72,11 @@ import { createMCPServer } from './mcp/index';
 
 const MAX_REQUEST_RETRY = 3;
 const cwd = process.cwd();
+
+interface PermissionAwareAgent {
+  setPermission(toolCallId: string, granted: boolean): void;
+  setAllowAlwaysTrue(): void;
+}
 const WEB_TOOLS_UNAVAILABLE_INSTRUCTION =
   'Web search and web page fetching are unavailable: no Exa API key has been ' +
   'configured. Do not attempt to browse the web or claim to have searched it. ' +
@@ -247,14 +256,15 @@ export class BabyPandaAgent extends EventEmitter {
   private isRunning = false;
   private messageQueue: MessageQueueEvents[] = [];
   private userMessageQueue: UserMessage[] = [];
-  private messages: MessagesArray = [];
+  protected messages: MessagesArray = [];
   private mcpClient: MCPClient;
   private cwd = cwd;
   public projectDirectoryName = '';
   private contextWindow: number = 0;
   public contextWindowUsed: number = 0;
-  private systemInstructions: SystemMessage;
+  protected systemInstructions: SystemMessage;
   private permissionWaiters = new Map<string, (granted: boolean) => void>(); // tool call id - permissionGranted
+  private readonly activeSubAgents = new Set<PermissionAwareAgent>();
   private alwaysAllowBash = false; // when close session we reset this variable thats why not stored in db
   private sandbox = false;
 
@@ -268,7 +278,7 @@ export class BabyPandaAgent extends EventEmitter {
    * Tools offered to the model for the current turn. Recomputed per turn so a
    * key saved mid-session (via /web-api-keys) takes effect on the next one.
    */
-  private requestTools: ModelTool[] = baseTools;
+  protected requestTools: ModelTool[] = baseTools;
   private webToolsConfigured = false;
 
   constructor({ url, apikey }: UrlApi, sessionId: string) {
@@ -312,7 +322,7 @@ export class BabyPandaAgent extends EventEmitter {
     await this.restoreModelSettings();
     this.messages = await this.createContext();
   }
-  private async connectToMCP() {
+  protected async connectToMCP() {
     await this.mcpClient.connectToServer(createMCPServer());
   }
   private async getNoMessages() {
@@ -456,7 +466,7 @@ export class BabyPandaAgent extends EventEmitter {
   }
 
   /** Re-reads the web credential and rebuilds the tool list for this request. */
-  private async refreshWebTools(): Promise<boolean> {
+  protected async refreshWebTools(): Promise<boolean> {
     try {
       const configured = await getWebApiKeys();
       const hasExaKey = configured.some(
@@ -496,6 +506,9 @@ export class BabyPandaAgent extends EventEmitter {
     if (resolve) {
       resolve(granted);
       this.permissionWaiters.delete(toolCallId);
+    }
+    for (const subAgent of this.activeSubAgents) {
+      subAgent.setPermission(toolCallId, granted);
     }
   }
 
@@ -945,6 +958,113 @@ export class BabyPandaAgent extends EventEmitter {
                     // mutation, in execution order
                     await flushBatch();
                     await executeSingleMcpTool(call);
+                  } else if (call.name === 'sub_agent') {
+                    await flushBatch();
+                    const args = SubAgentSchema.safeParse(call.arguments);
+                    if (!args.success) {
+                      const errorMessage = `Invalid sub_agent arguments: ${args.error.message}`;
+                      await persistAndEmitResult(
+                        call,
+                        errorMessage,
+                        false,
+                        errorMessage,
+                        undefined,
+                        undefined,
+                        undefined,
+                      );
+                      continue;
+                    }
+
+                    // Import lazily: the subagent extends this class, so a
+                    // static import would evaluate the subclass before the
+                    // base class binding is initialized.
+                    const { BabyPandaSubAgent } = await import('./subagent/main');
+                    // A subagent owns its session row, with this agent's
+                    // session stored as its parent.
+                    const subAgentSessionId = await createSession(this.sessionId);
+                    const subagent = new BabyPandaSubAgent({
+                      parent: this,
+                      purpose: args.data.purpose,
+                      sessionId: subAgentSessionId,
+                    });
+                    const result: SubAgentResult = {
+                      purpose: args.data.purpose,
+                      prompt: args.data.prompt,
+                      model: subagent.model,
+                      content: '',
+                      reasoning: '',
+                      toolCalls: [],
+                      toolResults: [],
+                      errors: [],
+                      completed: false,
+                      success: false,
+                    };
+
+                    subagent.on(ContentType.content, (chunk: string) => {
+                      result.content += chunk;
+                    });
+                    subagent.on(ContentType.reasoning_content, (chunk: string) => {
+                      result.reasoning += chunk;
+                    });
+                    subagent.on(ContentType.tool_call, (calls: WsToolCallRequest[]) => {
+                      result.toolCalls.push(...calls);
+                    });
+                    subagent.on(ContentType.tool_result, (event: WsToolResultEvent) => {
+                      result.toolResults.push(event);
+                    });
+                    subagent.on(ContentType.error, (error: string) => {
+                      result.errors.push(error);
+                    });
+                    subagent.on('end', () => {
+                      result.completed = true;
+                    });
+                    // Permission prompts are answered through the parent agent,
+                    // so relay the request and forward the user's decision to
+                    // the subagent below.
+                    subagent.on(ContentType.permission, (permission: UserPermission) => {
+                      this.emit(ContentType.permission, permission);
+                    });
+
+                    this.activeSubAgents.add(subagent);
+                    try {
+                      await subagent.init();
+                      await subagent.message({
+                        role: Role.user,
+                        content: args.data.prompt,
+                      });
+                    } catch (error) {
+                      result.errors.push(errorToString(error));
+                    } finally {
+                      this.activeSubAgents.delete(subagent);
+                      // Subagents are use-and-throw: drop their session row
+                      // and messages as soon as their run finishes. Message
+                      // rows cascade from the session row.
+                      try {
+                        await deleteSession(subAgentSessionId);
+                      } catch (error) {
+                        result.errors.push(
+                          `Subagent finished, but its session could not be deleted: ${errorToString(error)}`,
+                        );
+                      }
+                    }
+
+                    if (!result.completed && result.errors.length === 0) {
+                      result.errors.push('Subagent ended without producing a complete result.');
+                    }
+                    result.success = result.completed && result.errors.length === 0;
+                    const resultContent = JSON.stringify(result);
+                    const resultError = result.success
+                      ? undefined
+                      : result.errors.join('\n') || 'Subagent failed.';
+                    await persistAndEmitResult(
+                      call,
+                      resultContent,
+                      result.success,
+                      resultError,
+                      undefined,
+                      undefined,
+                      undefined,
+                    );
                   } else {
                     MCPTools.push(call);
                   }
@@ -1240,5 +1360,8 @@ export class BabyPandaAgent extends EventEmitter {
       resolve(true);
     }
     this.permissionWaiters.clear();
+    for (const subAgent of this.activeSubAgents) {
+      subAgent.setAllowAlwaysTrue();
+    }
   }
 }
