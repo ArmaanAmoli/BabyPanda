@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import { ToolNameSchema, type ToolName } from '@baby-panda/types';
 
 export interface ModelTool {
   type: 'function';
   function: {
-    name: string;
+    name: ToolName;
     description: string;
     parameters: {
       type: 'object';
@@ -43,7 +44,7 @@ export const AgentToolCallSchema = z.object({
   id: z.string(),
   type: z.literal('function'),
   function: z.object({
-    name: z.string(),
+    name: ToolNameSchema,
     arguments: z.string(),
   }),
 });

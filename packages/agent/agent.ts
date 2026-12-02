@@ -13,6 +13,7 @@ import type {
   WsToolPageResult,
   ToolResultRecord,
   CompactionEventPayload,
+  ToolName,
 } from '@baby-panda/types';
 import {
   ContentType,
@@ -141,7 +142,7 @@ function mcpResultText(result: unknown): string {
 
 /** Per-tool stats for the CLI bullets, derived from arguments + result text. */
 function computeToolStats(
-  name: string,
+  name: ToolName,
   args: Record<string, unknown>,
   resultText: string,
   failed: boolean,
@@ -186,7 +187,7 @@ function computeToolStats(
 
 /** Per-URL outcomes for get_web_page: one entry per requested URL. */
 function computeToolPages(
-  name: string,
+  name: ToolName,
   args: Record<string, unknown>,
   resultText: string,
   error: string | undefined,
@@ -228,7 +229,7 @@ function computeToolPages(
  * the file does not exist (new file), undefined for non-file tools.
  */
 async function captureBeforeContent(
-  name: string,
+  name: ToolName,
   args: Record<string, unknown>,
 ): Promise<string | null | undefined> {
   if (name !== 'write' && name !== 'edit') return undefined;

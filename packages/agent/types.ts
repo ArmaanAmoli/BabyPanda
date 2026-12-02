@@ -1,5 +1,6 @@
 // import type { Message } from '@baby-panda/types';
 // import { z } from 'zod';
+import type { ToolName } from '@baby-panda/types';
 
 export enum MessageQueueEvents {
   toolCallDone = 'tool-call-done',
@@ -15,7 +16,7 @@ export interface UrlApi {
 }
 export interface Tool {
   id: string;
-  name: string;
+  name: ToolName;
   arguments: { [x: string]: unknown } | undefined;
 }
 export type ToolResult = Tool & { result?: unknown; error?: string };

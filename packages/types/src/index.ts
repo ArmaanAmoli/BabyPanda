@@ -3,6 +3,36 @@ import { ToolError } from './error';
 
 const BaseSchema = z.object({});
 
+/**
+ * Names of the tools the agent can execute. Keeping this as a literal union
+ * lets TypeScript suggest valid names when a tool is configured or compared.
+ */
+export const TOOL_NAMES = [
+  'shell',
+  'read',
+  'grep',
+  'edit',
+  'glob',
+  'delete',
+  'list',
+  'write',
+  'mkdir',
+  'add_content_to_memory',
+  'write_notes',
+  'list_notes',
+  'read_notes',
+  'edit_notes',
+  'readSkill',
+  'addSkill',
+  'web_search',
+  'get_web_page',
+] as const;
+
+export const ToolNameSchema = z.enum(TOOL_NAMES);
+export type ToolName = z.infer<typeof ToolNameSchema>;
+/** A persisted/displayed call may predate the known-tool list. */
+export type ToolCallName = ToolName | 'unknown';
+
 export enum OpenAiRoles {
   system = 'system',
   user = 'user',
@@ -204,7 +234,7 @@ export const WsEventTypes = WsEventTypeSchema.enum;
  */
 export const WsToolCallRequestSchema = z.object({
   id: z.string(),
-  name: z.string(),
+  name: ToolNameSchema,
   arguments: z.record(z.string(), z.unknown()),
 });
 export type WsToolCallRequest = z.infer<typeof WsToolCallRequestSchema>;
@@ -233,7 +263,7 @@ export type WsToolPageResult = z.infer<typeof WsToolPageResultSchema>;
  */
 export const WsToolResultEventSchema = z.object({
   id: z.string(),
-  name: z.string(),
+  name: ToolNameSchema,
   success: z.boolean(),
   error: z.string().optional(),
   before: z.string().nullish(),
@@ -390,7 +420,7 @@ export const GetWebPageSchema = z.object({
   url: z.array(z.string()),
 });
 
-export const ToolContentFrontEndSchema = z.object({ name: z.string(), argument: z.unknown() });
+export const ToolContentFrontEndSchema = z.object({ name: ToolNameSchema, argument: z.unknown() });
 
 /**
  * What a row in `api_keys` is for. `model` rows are LLM provider credentials
