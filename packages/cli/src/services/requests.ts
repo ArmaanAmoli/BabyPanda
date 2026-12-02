@@ -244,10 +244,10 @@ function parseToolCallArguments(raw: unknown): Record<string, unknown> {
  * `ContentType.tool_call` entry (a JSON-encoded ToolCallBatch) right after
  * them; each stored tool row is then merged into the batch that contains its
  * `tool_call_id`, so a reload renders the same tool-call blocks as the live
- * stream. Calls without a result row stay `running` in the last batch (the
- * agent may still be executing) and are marked failed in older batches.
+ * stream. A call without a result row was interrupted when the app closed, so
+ * it is marked failed on reload rather than left blinking as running.
  */
-function buildChatMessages(messagesList: unknown[]): ChatMessage[] {
+export function buildChatMessages(messagesList: unknown[]): ChatMessage[] {
 	const entries: ChatMessage[] = [];
 	const batchSlots: BatchSlot[] = [];
 
@@ -371,19 +371,17 @@ function buildChatMessages(messagesList: unknown[]): ChatMessage[] {
 		entries.push({role, content, createdAt: null});
 	}
 
-	// calls without a result row: running only in the last batch (possibly
-	// still executing), failed everywhere else
-	const lastSlot = batchSlots.at(-1);
+	// calls without a result row were interrupted when the app closed: mark
+	// them failed so the bullet is red instead of blinking as still running
 	for (const slot of batchSlots) {
-		const isLast = slot === lastSlot;
+		let changed = false;
 		for (const call of slot.batch.calls) {
 			if (call.status !== 'running') continue;
-			if (!isLast) {
-				call.status = 'failed';
-				call.error = call.error ?? 'no result recorded';
-			}
+			call.status = 'failed';
+			call.error = call.error ?? 'tool call interrupted';
+			changed = true;
 		}
-		if (slot.batch.calls.some(call => call.status !== 'running' || !isLast)) {
+		if (changed) {
 			const message = entries[slot.entryIndex]!;
 			entries[slot.entryIndex] = {
 				...message,

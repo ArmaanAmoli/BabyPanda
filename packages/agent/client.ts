@@ -161,6 +161,8 @@ const STATUS_POLL_INITIAL_DELAY_MS = 2_000;
 const STATUS_POLL_MAX_DELAY_MS = 15_000;
 /** Overall deadline for polling one queued invocation; matches the axios timeout. */
 const STATUS_POLL_DEADLINE_MS = 600_000;
+/** Base cool-down for a 429 retry: 1 minute, then 2 minutes, then 3 minutes. */
+const RATE_LIMIT_RETRY_BASE_DELAY_MS = 60_000;
 
 /** Outcome of trying to resolve a queued (HTTP 202) response. */
 type QueuedResolution =
@@ -189,6 +191,12 @@ class BabyPandaClient {
   statusPollInitialDelayMs = STATUS_POLL_INITIAL_DELAY_MS;
   statusPollMaxDelayMs = STATUS_POLL_MAX_DELAY_MS;
   statusPollDeadlineMs = STATUS_POLL_DEADLINE_MS;
+  /**
+   * Cool-down before the first 429 retry. The wait grows linearly with the
+   * retry attempt: 1 minute, 2 minutes, 3 minutes. Public so tests can shrink
+   * it without changing the production backoff.
+   */
+  rateLimitRetryBaseDelayMs = RATE_LIMIT_RETRY_BASE_DELAY_MS;
   private options = {};
   constructor({ url, apikey }: UrlApi, sessionId: string) {
     this.url = url;
@@ -299,10 +307,16 @@ class BabyPandaClient {
           // surface immediately rather than after its retry budget.
           return { systemError: true, permanent: true, error: details.responseBody };
         }
-        // Rate limits get a fixed cool-down; every other transient failure
-        // backs off linearly with the attempt number (5s, 10s, 15s, capped at
-        // 30s) so retries do not hammer a queue that is already congested.
-        const delayMs = status === 429 ? 5_000 : Math.min(30_000, 5_000 * attempt);
+        // Rate limits back off linearly with the retry attempt: 1 minute,
+        // 2 minutes, 3 minutes. A provider-supplied `Retry-After` longer than
+        // that is honored; every other transient failure keeps the shorter
+        // linear backoff (5s, 10s, 15s, capped at 30s) so retries do not
+        // hammer a queue that is already congested.
+        const retryAfter = error.response ? retryAfterDelayMs(error.response.headers) : undefined;
+        const delayMs =
+          status === 429
+            ? Math.max(this.rateLimitRetryBaseDelayMs * attempt, retryAfter ?? 0)
+            : Math.min(30_000, 5_000 * attempt);
         await setTimeout(delayMs);
       } else {
         // Not a transport failure at all: the request body could not be built

@@ -488,6 +488,42 @@ describe('a request body that cannot be built', () => {
     }
   });
 
+  test('a 429 backs off from one minute and stops after three retries', async () => {
+    let postCount = 0;
+    const { server, baseUrl } = startMockServer((req) => {
+      if (req.method === 'POST') {
+        postCount += 1;
+        return new Response('{"error":"rate limited"}', {
+          status: 429,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    try {
+      const client = clientFor(baseUrl);
+      // Production backoff is 1/2/3 minutes; shrink it for the test.
+      client.rateLimitRetryBaseDelayMs = 1;
+      const result = await client.chatCompletion(
+        MESSAGES,
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBe(true);
+      expect(result.permanent).toBeUndefined();
+      // Initial POST + three retries, then the error is surfaced.
+      expect(postCount).toBe(4);
+      expect(String(result.error)).toContain('429');
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('the production 429 backoff starts at one minute', () => {
+    expect(clientFor('http://127.0.0.1:1').rateLimitRetryBaseDelayMs).toBe(60_000);
+  });
+
   test('a 4xx validation error is permanent, so the agent will not retry it', async () => {
     const { server, baseUrl } = startMockServer((req) => {
       if (req.method === 'POST') {
