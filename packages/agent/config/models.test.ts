@@ -26,6 +26,7 @@ describe('Models catalogue', () => {
       'mistralai/mistral-large-4-1t-a52b': 65_536,
       'minimaxai/minimax-m3.1-flash': 32_768,
       'moonshotai/kimi-k3.1-pro': 65_536,
+      'thinkingmachines/inkling-2-small': 16_384,
     });
   });
 
