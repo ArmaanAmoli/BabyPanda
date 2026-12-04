@@ -132,6 +132,15 @@ const page: DocPage = {
           '`low` `high` `max`',
           'Yes',
         ],
+        [
+          '`thinkingmachines/inkling-2-small`',
+          '1,000,000',
+          '16,384',
+          '1',
+          '1',
+          '`low` `medium` `high` `xhigh` `max`',
+          'Yes',
+        ],
       ],
     },
     {
@@ -144,7 +153,7 @@ const page: DocPage = {
       kind: 'callout',
       variant: 'note',
       title: 'Where the budgets come from',
-      text: 'Most values are the ceiling NVIDIA publishes for that model: kimi-k3.1-pro caps `max_tokens` at 65,536, Nemotron 3.5 Super VL at 131,072, and Nemotron 3 Ultra / 3.5 Lightning at 32,768. Where a model publishes no maximum — GLM-5.3-Flash and MiniMax-M3.1-Flash — the number is a chosen budget, not a documented limit. Step 5 Preview and Mistral Large 4 publish a maximum equal to their whole context window while also requiring prompt plus output to fit inside it, so their budgets are set well below that to leave room for the prompt.',
+      text: 'Most values are the ceiling NVIDIA publishes for that model: kimi-k3.1-pro caps `max_tokens` at 65,536, Nemotron 3.5 Super VL at 131,072, and Nemotron 3 Ultra / 3.5 Lightning at 32,768. Where a model publishes no maximum — GLM-5.3-Flash and MiniMax-M3.1-Flash — the number is a chosen budget, not a documented limit. Step 5 Preview and Mistral Large 4 publish a maximum equal to their whole context window while also requiring prompt plus output to fit inside it, so their budgets are set well below that to leave room for the prompt. Inkling 2 Small allows up to 131,072 but defaults to 1,024, which is too small for a coding agent once reasoning tokens count against the budget, so its 16,384 is likewise a chosen budget inside the documented ceiling.',
     },
     { kind: 'heading', level: 2, text: 'Reasoning effort' },
     {
