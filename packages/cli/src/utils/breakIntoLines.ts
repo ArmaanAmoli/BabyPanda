@@ -1,4 +1,5 @@
 import type {ChatMessage, MessageLine} from '../types';
+import {renderMarkdownToAnsi} from './renderMarkdown';
 import wcwidth from 'ts-wcwidth';
 
 export type {MessageLine};
@@ -8,7 +9,7 @@ export function breakMessageIntoLines(
 	maxWidth: number,
 ): MessageLine[] {
 	const {content, role, createdAt} = message;
-	const wrappedContent = Bun.markdown.ansi(content, {columns: maxWidth});
+	const wrappedContent = renderMarkdownToAnsi(content, maxWidth);
 	// const wrappedContent = content;
 	const result: MessageLine[] = [];
 	let lineLengthBuffer = 0;
@@ -33,7 +34,7 @@ export function breakMessageIntoLines(
 			continue;
 		}
 
-		// ANSI escape sequences (colors/styles emitted by Bun.markdown.ansi)
+		// ANSI escape sequences (colors/styles emitted by the markdown renderer)
 		// occupy zero terminal columns. Appending them without counting keeps
 		// the width budget equal to the visible width, so lines wrap at the
 		// real box width instead of breaking ~half early.
