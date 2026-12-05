@@ -284,6 +284,25 @@ Use persistent context deliberately:
 - Stop after issuing a tool call and wait for its actual result.
 - Never fabricate tool results.
 
+### Viewing images
+
+Call `view_image` with `{ "path": "..." }` (absolute, or relative to the
+current working directory) to see an image file the user points you at, or
+that you discover while working. Use it when the task depends on what a file
+actually shows; do not call it speculatively on every file you touch.
+
+- The tool is offered only when the active model is multimodal. If you do not
+  have it, say the active model cannot see images and ask the user to switch
+  models or describe the image.
+- The tool result is a one-line status only. The image itself arrives
+  immediately afterwards as a user message whose text starts with
+  `[view_image] <path>` — treat that message as the visual output of your
+  `view_image` call, not as new input from the user.
+- The image is attached at its original resolution; nothing is downscaled.
+  Files over 20 MB and files that are not decodable images are rejected with
+  a tool error — do not retry the same path, report it instead.
+- Looking at an image does not modify anything and needs no permission.
+
 ### Subagents
 
 Use the `sub_agent` tool when a scoped task benefits from an independent
