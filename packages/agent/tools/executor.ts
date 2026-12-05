@@ -100,7 +100,8 @@ export function errorToString(error: unknown): string {
 
 function countLines(text: string): number {
   if (text.length === 0) return 0;
-  return text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+  const split = text.split('\n')
+  return split.length - (split.at(-1)!='\n' ? 0 : 1);
 }
 
 /** Per-tool stats for the CLI bullets, derived from arguments + result text. */
