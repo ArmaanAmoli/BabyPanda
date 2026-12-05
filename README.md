@@ -11,7 +11,7 @@ Exit banner
 > not ready for use, even though provider data is stored in the database.
 
 BabyPanda combines a terminal UI, a WebSocket server, a streaming LLM agent,
-MCP tools, persistent conversation history, and lightweight long-term memory.
+native tools for the filesystem, the shell and the web, persistent conversation history, and lightweight long-term memory.
 It is organized as a Bun workspace monorepo written in TypeScript.
 
 ## Contents
@@ -221,7 +221,7 @@ sequenceDiagram
     participant CLI as Ink CLI
     participant WS as Hono WebSocket
     participant Agent as BabyPandaAgent
-    participant MCP as MCP tool process
+    participant Tools as Native tool executor
     participant DB as SQLite / Drizzle
     participant NIM as NVIDIA NIM
 
@@ -242,8 +242,8 @@ sequenceDiagram
         User->>CLI: Allow once / always / deny
         CLI->>WS: Permission decision
         WS->>Agent: Resolve permission waiter
-        Agent->>MCP: Call filesystem, shell, or web tool
-        MCP-->>Agent: Tool result
+        Agent->>Tools: Run filesystem, shell, or web tool
+        Tools-->>Agent: Tool result
         Agent->>DB: Persist tool messages
         Agent->>NIM: Continue with tool result
     end
@@ -260,7 +260,7 @@ flowchart LR
     Server["packages/server<br/>Hono + WebSocket"]
     Agent["packages/agent<br/>Agent loop + streaming client"]
     NIM["NVIDIA NIM<br/>OpenAI-compatible API"]
-    MCP["MCP tools<br/>filesystem / shell / web"]
+    Tools["Native tools<br/>filesystem / shell / web"]
     DB["packages/db<br/>Drizzle + SQLite"]
     Types["packages/types<br/>Schemas and shared types"]
     Utils["packages/utils<br/>Logging and project helpers"]
@@ -270,7 +270,7 @@ flowchart LR
     CLI <-->|HTTP + WebSocket| Server
     Server --> Agent
     Agent <-->|streaming chat completions| NIM
-    Agent <-->|stdio MCP| MCP
+    Agent -->|in-process| Tools
     Agent <--> DB
     Agent --> Memory
     CLI -.-> Types
@@ -284,7 +284,7 @@ flowchart LR
     classDef infra fill:#172e24,stroke:#4ade80,color:#f0fdf4
     classDef external fill:#3b1d2a,stroke:#fb7185,color:#fff1f2
     class CLI,Server,Agent app
-    class DB,MCP,Memory infra
+    class DB,Tools,Memory infra
     class NIM,User external
 ```
 
@@ -362,7 +362,7 @@ development data.
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | [`packages/cli`](./packages/cli)       | Ink/React terminal interface, session startup, WebSocket client, permissions, and streamed message rendering.    |
 | [`packages/server`](./packages/server) | Hono HTTP routes, WebSocket upgrade handling, agent lifecycle, and event forwarding.                             |
-| [`packages/agent`](./packages/agent)   | NVIDIA chat client, agent loop, context construction, MCP integration, memory, compaction, and tool permissions. |
+| [`packages/agent`](./packages/agent)   | NVIDIA chat client, agent loop, context construction, native tool execution, memory, compaction, and tool permissions. |
 | [`packages/db`](./packages/db)         | Drizzle schema, SQLite connection, migrations, and persistence methods.                                          |
 | [`packages/types`](./packages/types)   | Shared TypeScript types, enums, and Zod validation schemas.                                                      |
 | [`packages/utils`](./packages/utils)   | Cross-package helpers such as project naming and log writing.                                                    |

@@ -9,7 +9,7 @@ const page: DocPage = {
   blocks: [
     {
       kind: 'p',
-      text: 'BabyPanda is a Bun workspace monorepo written in TypeScript. Seven packages, one dependency direction: the CLI starts the server, the server owns the agent, the agent owns the model client and the MCP tools, and everything persists through the database package.',
+      text: 'BabyPanda is a Bun workspace monorepo written in TypeScript. Seven packages, one dependency direction: the CLI starts the server, the server owns the agent, the agent owns the model client and the native tools, and everything persists through the database package.',
     },
     { kind: 'heading', level: 2, text: 'Monorepo layout' },
     {
@@ -26,7 +26,7 @@ const page: DocPage = {
         ],
         [
           '`packages/agent`',
-          'NVIDIA chat client, agent loop, context construction, MCP integration, memory, compaction and tool permissions',
+          'NVIDIA chat client, agent loop, context construction, native tool execution, memory, compaction and tool permissions',
         ],
         ['`packages/db`', 'Drizzle schema, SQLite connection, migrations and persistence methods'],
         ['`packages/types`', 'Shared TypeScript types, enums and Zod validation schemas'],
@@ -46,7 +46,7 @@ const page: DocPage = {
     {
       kind: 'code',
       lang: 'text',
-      code: 'queue an event\n  │\n ├─ context used ≥ 75%?  ──yes──▶ compact, rebuild context, reset counter\n  │                              (then loop again)\n  │\n  ├─ stream chatCompletion(messages, model, provider, effort)\n  │     ├─ content chunks        ──▶ emit `content`\n  │     ├─ reasoning chunks      ──▶ emit `reasoning_content`\n  │     └─ tool_calls            ──▶ emit `tool_call`\n  │\n  └─ for each requested tool\n        ├─ emit `permission`, wait for the decision\n        ├─ run it through the MCP client\n        ├─ persist the result as a `tool` message\n        └─ loop again with the result appended',
+      code: 'queue an event\n  │\n ├─ context used ≥ 75%?  ──yes──▶ compact, rebuild context, reset counter\n  │                              (then loop again)\n  │\n  ├─ stream chatCompletion(messages, model, provider, effort)\n  │     ├─ content chunks        ──▶ emit `content`\n  │     ├─ reasoning chunks      ──▶ emit `reasoning_content`\n  │     └─ tool_calls            ──▶ emit `tool_call`\n  │\n  └─ for each requested tool\n        ├─ emit `permission`, wait for the decision\n        ├─ run it through the tool executor\n        ├─ persist the result as a `tool` message\n        └─ loop again with the result appended',
     },
     {
       kind: 'p',

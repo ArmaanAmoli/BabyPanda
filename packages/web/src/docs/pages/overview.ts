@@ -14,7 +14,7 @@ const page: DocPage = {
     { kind: 'heading', level: 2, text: 'What BabyPanda is' },
     {
       kind: 'p',
-      text: 'It combines five things that usually live in separate products: an interactive terminal UI, a local HTTP and WebSocket server, a streaming LLM agent loop, MCP tools for touching the filesystem and the web, and a persistent conversation history in SQLite.',
+      text: 'It combines five things that usually live in separate products: an interactive terminal UI, a local HTTP and WebSocket server, a streaming LLM agent loop, native tools for touching the filesystem and the web, and a persistent conversation history in SQLite.',
     },
     {
       kind: 'list',
@@ -22,7 +22,7 @@ const page: DocPage = {
         '**Terminal UI** — an Ink/React interface that renders streamed output, reasoning, tool calls and inline diffs.',
         '**Local server** — a Hono app that owns the agent lifecycle and forwards every event to the terminal over a WebSocket.',
         '**Agent loop** — builds the context, calls the model, runs the tools it asks for, and repeats until the answer is complete.',
-        '**MCP tools** — filesystem, shell, web search, web fetch, notes, memory and skills, all over an in-memory stdio transport.',
+        '**Native tools** — filesystem, shell, web search, web fetch, notes, memory and skills, executed in-process by the tool executor.',
         '**Persistence** — every message, session and provider key is stored in a local SQLite database.',
       ],
     },
@@ -60,7 +60,7 @@ const page: DocPage = {
       kind: 'callout',
       variant: 'warning',
       title: 'Built to be read',
-      text: 'BabyPanda is an educational project. It exists to show how a terminal agent is put together — the agent loop, the MCP boundary, the permission model, the persistence layer — and it is not hardened for production use. There is no authentication, no multi-user isolation and no deployment guide.',
+      text: 'BabyPanda is an educational project. It exists to show how a terminal agent is put together — the agent loop, the tool execution layer, the permission model, the persistence layer — and it is not hardened for production use. There is no authentication, no multi-user isolation and no deployment guide.',
     },
     { kind: 'heading', level: 2, text: 'Licence' },
     {

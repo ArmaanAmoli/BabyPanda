@@ -74,7 +74,7 @@ const page: DocPage = {
     },
     {
       kind: 'p',
-      text: 'The tag is the subsystem — `agent`, `server`, `mcp` — and a cause chain is flattened onto the same line with `<-` between levels. Newlines inside a description are collapsed, so one entry is always one line.',
+      text: 'The tag is the subsystem — `agent`, `server`, `db`, `cli` — and a cause chain is flattened onto the same line with `<-` between levels. Newlines inside a description are collapsed, so one entry is always one line.',
     },
     {
       kind: 'p',
