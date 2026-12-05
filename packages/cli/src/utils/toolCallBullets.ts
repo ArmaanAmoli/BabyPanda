@@ -29,6 +29,13 @@ export interface BulletView {
 	diffCallIds: string[];
 	/** True for shell bullets: clicking expands the full command below. */
 	expandable: boolean;
+	/**
+	 * How the target text should reach the terminal: `'literal'` for shell
+	 * commands, paths and globs (markdown characters stay literal), or
+	 * `'inline'` for prose-ish text (search queries, subagent prompts) that
+	 * should render bold/code spans.
+	 */
+	targetKind: 'literal' | 'inline';
 	/** Error text for a failed call (shown when expanded). */
 	error?: string;
 	/**
@@ -127,7 +134,7 @@ function addSkillTarget(args: Record<string, unknown>): string {
 	const dir =
 		args['isGlobal'] === true ? '~/.babypanda/skills' : '.babypanda/skills';
 	const filePath = `${dir}/${name}/SKILL.md`;
-	return name.length > 0 ? `${name} ${filePath}` : filePath;
+	return oneLine(name.length > 0 ? `${name} ${filePath}` : filePath);
 }
 
 /**
@@ -141,7 +148,12 @@ function subAgentTarget(args: Record<string, unknown>): string {
 			: 'subagent';
 	const prompt =
 		typeof args['prompt'] === 'string' ? (args['prompt'] as string) : '';
-	return prompt.length > 0 ? `${purpose} · ${prompt}` : purpose;
+	return oneLine(prompt.length > 0 ? `${purpose} · ${prompt}` : purpose);
+}
+
+/** Collapse any whitespace run (including newlines) to one line. */
+function oneLine(text: string): string {
+	return text.replace(/\s+/g, ' ').trim();
 }
 
 /** The most relevant argument to display as the bullet target. */
@@ -154,12 +166,14 @@ export function bulletTarget(args: Record<string, unknown>): string {
 		'pattern',
 	] as const) {
 		const value = args[key];
-		if (typeof value === 'string' && value.length > 0) return value;
+		if (typeof value === 'string' && value.length > 0) return oneLine(value);
 	}
 	const url = args['url'];
-	if (typeof url === 'string' && url.length > 0) return url;
-	if (Array.isArray(url) && typeof url[0] === 'string') return url[0];
-	return firstStringArg(args) ?? '';
+	if (typeof url === 'string' && url.length > 0) return url.replace(/\s+/g, '');
+	if (Array.isArray(url) && typeof url[0] === 'string')
+		return url[0].replace(/\s+/g, '');
+	const fallback = firstStringArg(args);
+	return fallback === undefined ? '' : oneLine(fallback);
 }
 
 /**
@@ -234,23 +248,25 @@ export function buildBullets(calls: ToolCallEntry[]): BulletView[] {
 			const urls = Array.isArray(call.arguments['url'])
 				? (call.arguments['url'] as unknown[]).filter(
 						(item): item is string => typeof item === 'string',
-					)
+				  )
 				: [];
-			for (const url of urls) {
-				const page = call.pages?.find(entry => entry.url === url);
+			for (const rawUrl of urls) {
+				const url = rawUrl.replace(/\s+/g, '');
+				const page = call.pages?.find(entry => entry.url === rawUrl);
 				const status: ToolCallStatus = page
 					? page.success
 						? 'done'
 						: 'failed'
 					: call.status === 'running'
-						? 'running'
-						: call.status;
+					? 'running'
+					: call.status;
 				bullets.push({
 					key: `${call.id}#${url}`,
 					callIds: [call.id],
 					status,
 					verb: VERBS['get_web_page'] ?? 'opening',
 					target: url,
+					targetKind: 'literal',
 					link: url,
 					stats: formatStats(call.name, call),
 					hasDiff: false,
@@ -264,19 +280,22 @@ export function buildBullets(calls: ToolCallEntry[]): BulletView[] {
 		}
 
 		const diffStats = bulletDiffStats(call);
+		const isProse = call.name === 'web_search' || call.name === 'sub_agent';
+		const target =
+			call.name === 'web_search'
+				? `"${bulletTarget(call.arguments)}"`
+				: call.name === 'addSkill'
+				? addSkillTarget(call.arguments)
+				: call.name === 'sub_agent'
+				? subAgentTarget(call.arguments)
+				: bulletTarget(call.arguments);
 		bullets.push({
 			key: call.id,
 			callIds: [call.id],
 			status: call.status,
 			verb: VERBS[call.name] ?? 'calling',
-			target:
-				call.name === 'web_search'
-					? `"${bulletTarget(call.arguments)}"`
-					: call.name === 'addSkill'
-						? addSkillTarget(call.arguments)
-						: call.name === 'sub_agent'
-							? subAgentTarget(call.arguments)
-							: bulletTarget(call.arguments),
+			target,
+			targetKind: isProse ? 'inline' : 'literal',
 			stats: formatStats(call.name, call, diffStats),
 			diffStats,
 			hasDiff: isFileMutation(call.name),
