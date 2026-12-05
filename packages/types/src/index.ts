@@ -333,7 +333,6 @@ export const WsEventMessageSchema = z.discriminatedUnion('eventType', [
   BaseSchema.extend({
     eventType: z.literal(WsEventTypeSchema.enum.setting),
     setting: z.object({
-      sandbox: z.boolean().optional(),
       provider: z.string().optional(),
       model: z.string().optional(),
       reasoningEffort: z.enum(ReasoningEffort).optional(),
@@ -371,7 +370,7 @@ export const ReadToolSchema = z.object({
  * Search flags the model may pass to the `grep` tool. `-r` (recursive) and
  * `-n` (line numbers) are always applied by the tool itself, so they are not
  * part of this list. Keep in sync with the allow-list enforced in
- * packages/agent/mcp/tools/FileSystem/filesystem.ts.
+ * packages/agent/tools/filesystem.ts.
  */
 export const GREP_FLAGS = ['i', 'w', 'v', 'F'] as const;
 export type GrepFlag = (typeof GREP_FLAGS)[number];
@@ -462,9 +461,8 @@ export type SubAgentResult = z.infer<typeof SubAgentResultSchema>;
 
 /**
  * Arguments for the `view_image` tool: read an image file off disk so the
- * model can see it. Handled directly in the agent loop (it is not an MCP
- * tool); the tool result carries only a status line, while the image itself
- * is sent as a user message.
+ * model can see it. Handled natively by the tool executor; the tool result
+ * carries only a status line, while the image itself is sent as a user message.
  */
 export const ViewImageCallSchema = z.object({
   path: z.string().min(1),
