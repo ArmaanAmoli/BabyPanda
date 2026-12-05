@@ -6,7 +6,7 @@ import {
   type ToolName,
 } from '@baby-panda/types';
 import { BabyPandaAgent } from '../agent';
-import { baseTools } from '../config/tools';
+import { buildTools } from '../config/tools';
 import exploreInstructions from '../memory/BabyPanda/ExploreSubAgent.md' with { type: 'text' };
 import planInstructions from '../memory/BabyPanda/PlanSubAgent.md' with { type: 'text' };
 
@@ -40,6 +40,7 @@ const READ_ONLY_TOOLS = new Set<ToolName>([
   'readSkill',
   'web_search',
   'get_web_page',
+  'view_image',
 ]);
 
 /*
@@ -72,7 +73,9 @@ export class BabyPandaSubAgent extends BabyPandaAgent {
       purpose === 'General'
         ? new Set<ToolName>(TOOL_NAMES.filter((name) => name !== 'sub_agent'))
         : READ_ONLY_TOOLS;
-    this.requestTools = baseTools.filter((tool) => this.allowedToolNames.has(tool.function.name));
+    this.requestTools = buildTools(false, this.modelSupportsImages()).filter((tool) =>
+      this.allowedToolNames.has(tool.function.name),
+    );
   }
 
   /**

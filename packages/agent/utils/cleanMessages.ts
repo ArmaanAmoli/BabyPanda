@@ -102,8 +102,14 @@ export function toApiMessages(messages: MessagesArray): MessagesArray {
         return ToolMessageSchema.parse(message);
       case Role.assistant:
         return AssistantMessageSchema.parse(message);
-      case Role.user:
-        return UserMessageSchema.parse(message);
+      case Role.user: {
+        // isToolResult is a CLI-only marker ("render no user bubble"); the
+        // provider has no concept of it, so strip it here rather than let any
+        // future refactor leak it onto the wire. The cast is safe: what
+        // remains is exactly the provider-facing user message shape.
+        const { isToolResult: _isToolResult, ...apiMessage } = UserMessageSchema.parse(message);
+        return apiMessage as MessagesArray[number];
+      }
       case Role.system:
         return SystemMessageSchema.parse(message);
       default:

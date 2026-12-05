@@ -27,6 +27,7 @@ export const TOOL_NAMES = [
   'web_search',
   'get_web_page',
   'sub_agent',
+  'view_image',
 ] as const;
 
 export const ToolNameSchema = z.enum(TOOL_NAMES);
@@ -100,6 +101,15 @@ export type ImageContentPart = z.infer<typeof ImageContentPartSchema>;
 export const UserMessageSchema = z.object({
   role: z.literal(Role.user),
   content: z.string().or(MultiModalContentSchema),
+  /**
+   * True when the message carries output produced by a tool (today: the
+   * image attached by `view_image`) rather than something the user typed.
+   * `.default(false)` inside `.optional()` keeps the property optional for
+   * literals (no need to repeat `false` everywhere) while rows written before
+   * the flag existed still parse to `false`, so the CLI can render real user
+   * messages only.
+   */
+  isToolResult: z.boolean().default(false).optional(),
 });
 
 export type UserMessage = z.infer<typeof UserMessageSchema>;
@@ -449,6 +459,16 @@ export const SubAgentResultSchema = z.object({
   success: z.boolean(),
 });
 export type SubAgentResult = z.infer<typeof SubAgentResultSchema>;
+
+/**
+ * Arguments for the `view_image` tool: read an image file off disk so the
+ * model can see it. Handled directly in the agent loop (it is not an MCP
+ * tool); the tool result carries only a status line, while the image itself
+ * is sent as a user message.
+ */
+export const ViewImageCallSchema = z.object({
+  path: z.string().min(1),
+});
 
 export const ToolContentFrontEndSchema = z.object({ name: ToolNameSchema, argument: z.unknown() });
 

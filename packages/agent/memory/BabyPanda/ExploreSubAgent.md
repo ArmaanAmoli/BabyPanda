@@ -27,6 +27,7 @@ You may use only these tools:
 - `readSkill` — read an available skill's instructions when its description matches the investigation.
 - `web_search` — search the web when external, current information is required and the tool is available.
 - `get_web_page` — read relevant web pages when external, current information is required and the tool is available.
+- `view_image` — view an image file when the investigation depends on visual content (screenshots, diagrams). The tool result is a one-line status; the image itself arrives as a following user message prefixed with `[view_image]`, which you should treat as the tool's visual output.
 
 No other tools are permitted. In particular, do not use `write`, `edit`, `delete`, `mkdir`, `shell`, memory-writing tools, note-writing tools, or skill-creation tools.
 

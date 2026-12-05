@@ -35,6 +35,7 @@
     "*.ts",
     "config/**/*.ts",
     "mcp/**/*.ts",
+    "tools/**/*.ts",
     "memory/**/*.ts",
     "services/**/*.ts",
     "test/**/*.ts",

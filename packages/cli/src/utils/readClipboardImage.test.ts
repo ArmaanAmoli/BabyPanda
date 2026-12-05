@@ -2,7 +2,7 @@ import {describe, expect, test} from 'bun:test';
 import {
 	decodeClipboardImages,
 	IMAGE_FILE_EXTENSIONS,
-	MAX_IMAGE_BASE64_LENGTH,
+	MAX_IMAGE_BYTES,
 	MAX_IMAGES_PER_PASTE,
 	POWERSHELL_SCRIPT,
 	readPngSize,
@@ -37,8 +37,8 @@ describe('readPngSize', () => {
 	});
 });
 
-test('the base64 cap is 20 MB', () => {
-	expect(MAX_IMAGE_BASE64_LENGTH).toBe(20 * 1024 * 1024);
+test('the image cap is 20 MB', () => {
+	expect(MAX_IMAGE_BYTES).toBe(20 * 1024 * 1024);
 });
 
 describe('decodeClipboardImages', () => {
@@ -107,10 +107,30 @@ describe('decodeClipboardImages', () => {
 	});
 
 	test('rejects an image past the 20 MB cap', () => {
-		const oversized = 'A'.repeat(MAX_IMAGE_BASE64_LENGTH + 1);
+		// 20 MB + 1 byte of image data, base64-encoded.
+		const oversized = Buffer.alloc(MAX_IMAGE_BYTES + 1, 1).toString(
+			'base64',
+		);
 		expect(() =>
 			decodeClipboardImages(Buffer.from(oversized, 'utf8'), true),
 		).toThrow(/exceeds 20 MB/);
+		// Native sources carry raw bytes, so the cap applies before base64.
+		expect(() =>
+			decodeClipboardImages(Buffer.alloc(MAX_IMAGE_BYTES + 1, 1), false),
+		).toThrow(/exceeds 20 MB/);
+	});
+
+	test('accepts an image exactly at the 20 MB cap', () => {
+		// Exactly 20 MB of image data with a valid PNG header, padded out.
+		const png = pngHeader(64, 64);
+		const padded = Buffer.concat([
+			png,
+			Buffer.alloc(MAX_IMAGE_BYTES - png.length, 0),
+		]);
+		expect(padded).toHaveLength(MAX_IMAGE_BYTES);
+		expect(() =>
+			decodeClipboardImages(Buffer.from(padded.toString('base64')), true),
+		).not.toThrow();
 	});
 });
 
@@ -152,6 +172,13 @@ describe('the PowerShell fallback', () => {
 		// separator; the reader splits on exactly this.
 		expect(POWERSHELL_SCRIPT).toContain('$newline = [char]10');
 		expect(POWERSHELL_SCRIPT).toContain('-join $newline');
+	});
+
+	test('never downscales: native resolution, no resampling calls', () => {
+		expect(POWERSHELL_SCRIPT).not.toContain('1568');
+		expect(POWERSHELL_SCRIPT).not.toContain('DrawImage');
+		expect(POWERSHELL_SCRIPT).not.toContain('InterpolationMode');
+		expect(POWERSHELL_SCRIPT).not.toContain('Bitmap');
 	});
 
 	test('stops reading files at the paste cap', () => {

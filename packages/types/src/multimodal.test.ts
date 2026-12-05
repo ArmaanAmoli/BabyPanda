@@ -28,11 +28,24 @@ describe('UserMessageSchema', () => {
     expect(UserMessageSchema.parse({ role: Role.user, content: 'plain' })).toEqual({
       role: Role.user,
       content: 'plain',
+      isToolResult: false,
     });
     expect(UserMessageSchema.parse({ role: Role.user, content: PARTS })).toEqual({
       role: Role.user,
       content: PARTS,
+      isToolResult: false,
     });
+  });
+
+  test('isToolResult defaults to false for rows written before the flag existed', () => {
+    expect(UserMessageSchema.parse({ role: Role.user, content: 'old' }).isToolResult).toBe(false);
+    // And an explicit false round-trips unchanged.
+    expect(
+      UserMessageSchema.parse({ role: Role.user, content: 'x', isToolResult: false }).isToolResult,
+    ).toBe(false);
+    expect(
+      UserMessageSchema.parse({ role: Role.user, content: 'x', isToolResult: true }).isToolResult,
+    ).toBe(true);
   });
 });
 

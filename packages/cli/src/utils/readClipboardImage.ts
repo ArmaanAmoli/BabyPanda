@@ -6,8 +6,9 @@ import {spawn} from 'node:child_process';
  * WSLg shares the Windows clipboard with the Wayland/X11 session, so wl-paste
  * and xclip work when installed. The zero-install fallback is WSL interop:
  * powershell.exe reads the Windows clipboard through WinForms (which needs an
- * STA thread), downscales, and prints base64 PNG on stdout — base64 rather
- * than a file so no /mnt/c path translation is involved.
+ * STA thread) and prints base64 PNG on stdout — base64 rather than a file so
+ * no /mnt/c path translation is involved. Images keep their original
+ * resolution; they are never rescaled, only rejected past the size cap.
  *
  * A clipboard can hold several images at once: Explorer's Copy puts a CF_HDROP
  * list of paths on it, so selecting several image files and copying them
@@ -20,8 +21,8 @@ import {spawn} from 'node:child_process';
  * too large.
  */
 
-/** Hard cap on any single source image: 20 MB of base64. */
-export const MAX_IMAGE_BASE64_LENGTH = 20 * 1024 * 1024;
+/** Hard cap on any single source image, in bytes of image data: 20 MB. */
+export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
 /**
  * Cap on images per paste. A prompt carrying more than this is not reviewable
@@ -52,7 +53,6 @@ export const IMAGE_FILE_EXTENSIONS = [
 
 export const POWERSHELL_SCRIPT = `
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing;
-$max = 1568;
 $maxImages = ${MAX_IMAGES_PER_PASTE};
 $newline = [char]10;
 $imageExtensions = @(${IMAGE_FILE_EXTENSIONS.map(ext => `'${ext}'`).join(', ')});
@@ -80,18 +80,14 @@ if ($candidates.Count -eq 0 -and [System.Windows.Forms.Clipboard]::ContainsFileD
 }
 
 $lines = New-Object System.Collections.ArrayList;
+# Native resolution is preserved end to end; the 20 MB cap is enforced by the
+# caller on the decoded bytes, uniformly for every source.
 foreach ($img in $candidates) {
 	try {
-		$s = [Math]::Min(1.0, $max / [Math]::Max($img.Width, $img.Height));
-		$w = [Math]::Max(1, [int]($img.Width * $s)); $h = [Math]::Max(1, [int]($img.Height * $s));
-		$out = New-Object System.Drawing.Bitmap($w, $h);
-		$g = [System.Drawing.Graphics]::FromImage($out);
-		$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic;
-		$g.DrawImage($img, 0, 0, $w, $h); $g.Dispose();
 		$ms = New-Object System.IO.MemoryStream;
-		$out.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png);
+		$img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png);
 		$null = $lines.Add([Convert]::ToBase64String($ms.ToArray()));
-		$ms.Dispose(); $out.Dispose();
+		$ms.Dispose();
 	} catch { }
 	$img.Dispose();
 }
@@ -175,6 +171,11 @@ export function decodeClipboardImages(
 	stdout: Buffer,
 	base64Output: boolean,
 ): ClipboardImage[] {
+	// A native tool's raw stdout can already be ruled out before base64-ing it.
+	if (!base64Output && stdout.length > MAX_IMAGE_BYTES) {
+		throw new Error('Image too large: the clipboard image exceeds 20 MB');
+	}
+
 	const blobs = base64Output
 		? stdout.toString('utf8').split('\n')
 		: [stdout.toString('base64')];
@@ -184,11 +185,15 @@ export function decodeClipboardImages(
 		const base64 = blob.replace(/\s+/g, '');
 		if (base64.length === 0) continue;
 
-		if (base64.length > MAX_IMAGE_BASE64_LENGTH) {
+		// Cheap reject before decoding: base64 expands bytes by 4/3.
+		if (base64.length > 4 * Math.ceil(MAX_IMAGE_BYTES / 3)) {
+			throw new Error('Image too large: the clipboard image exceeds 20 MB');
+		}
+		const png = Buffer.from(base64, 'base64');
+		if (png.length > MAX_IMAGE_BYTES) {
 			throw new Error('Image too large: the clipboard image exceeds 20 MB');
 		}
 
-		const png = Buffer.from(base64, 'base64');
 		const size = readPngSize(png);
 		if (!size) continue;
 

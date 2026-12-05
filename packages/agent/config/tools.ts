@@ -85,9 +85,38 @@ export const webTools: ModelTool[] = [
   },
 ];
 
-/** The tool list for one request: everything, plus web tools only when configured. */
-export function buildTools(webToolsConfigured: boolean): ModelTool[] {
-  return webToolsConfigured ? [...baseTools, ...webTools] : [...baseTools];
+/**
+ * The `view_image` tool: read an image file off disk so the model can see
+ * it. Only offered to multimodal models — a text-only model cannot see the
+ * image, so advertising the tool would only produce useless calls.
+ */
+export const viewImageTool: ModelTool = {
+  type: 'function',
+  function: {
+    name: 'view_image',
+    description:
+      'View an image file from disk. The image is attached to the conversation for you to see. Path may be absolute or relative to the working directory.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Location of the image file.' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+};
+
+/**
+ * The tool list for one request: everything, plus the image tool only for
+ * multimodal models, plus web tools only when configured.
+ */
+export function buildTools(webToolsConfigured: boolean, canViewImages: boolean): ModelTool[] {
+  return [
+    ...baseTools,
+    ...(canViewImages ? [viewImageTool] : []),
+    ...(webToolsConfigured ? webTools : []),
+  ];
 }
 
 // export interface AgentToolCallMessage {
