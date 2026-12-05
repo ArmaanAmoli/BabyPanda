@@ -68,11 +68,6 @@ const page: DocPage = {
       kind: 'p',
       text: 'The "always allow" flag is deliberately not persisted: it lives on the agent instance, so closing the session resets it.',
     },
-    { kind: 'heading', level: 2, text: 'The shell sandbox' },
-    {
-      kind: 'p',
-      text: '`/sandbox` toggles an optional bubblewrap sandbox for shell calls. It unshares the pid, uts, ipc and cgroup namespaces, bind-mounts the host filesystem read-only except for the workspace, and drops network access. It is Linux-only — anywhere else the sandbox throws rather than silently running unsandboxed.',
-    },
     { kind: 'heading', level: 2, text: 'How tool calls render' },
     {
       kind: 'p',
