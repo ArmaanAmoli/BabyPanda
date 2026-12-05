@@ -205,7 +205,6 @@ export enum ContentType {
 
 export enum LogType {
   agent = 'agent.log',
-  mcp = 'mcp.log',
   db = 'db.log',
   server = 'server.log',
   cli = 'cli.log',
