@@ -27,6 +27,7 @@ export const TOOL_NAMES = [
   'web_search',
   'get_web_page',
   'sub_agent',
+  'view_image',
 ] as const;
 
 export const ToolNameSchema = z.enum(TOOL_NAMES);
@@ -449,6 +450,16 @@ export const SubAgentResultSchema = z.object({
   success: z.boolean(),
 });
 export type SubAgentResult = z.infer<typeof SubAgentResultSchema>;
+
+/**
+ * Arguments for the `view_image` tool: read an image file off disk so the
+ * model can see it. Handled directly in the agent loop (it is not an MCP
+ * tool); the tool result carries only a status line, while the image itself
+ * is sent as a user message.
+ */
+export const ViewImageCallSchema = z.object({
+  path: z.string().min(1),
+});
 
 export const ToolContentFrontEndSchema = z.object({ name: ToolNameSchema, argument: z.unknown() });
 

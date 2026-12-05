@@ -22,6 +22,7 @@ import {
   ShellCallSchema,
   ToolError,
   EXA_PROVIDER,
+  ViewImageCallSchema,
 } from '@baby-panda/types';
 import { Role } from '@baby-panda/types';
 import type { SkillMessage } from '@baby-panda/types';
@@ -61,6 +62,7 @@ import type { SkillEventPayload } from '@baby-panda/types';
 import { shell } from './mcp/tools/Shell/shell';
 import type { ShellResult } from './mcp/tools/Shell/shell';
 import { runSandboxed, type SandboxResult } from './mcp/tools/Shell/sandbox';
+import { imagePathToURL } from './tools/viewImage';
 import { AgentToolCallSchema, type AgentToolCall } from './config/tools';
 import { baseTools, buildTools, type ModelTool } from './config/tools';
 import { getAgentInstructions } from './memory/services/fetchAgentInstructions';
@@ -469,7 +471,7 @@ export class BabyPandaAgent extends EventEmitter {
       const hasExaKey = configured.some(
         (item) => item.provider?.toLowerCase() === EXA_PROVIDER.toLowerCase() && item.hasKey,
       );
-      this.requestTools = buildTools(hasExaKey);
+      this.requestTools = buildTools(hasExaKey, this.modelSupportsImages());
       return hasExaKey;
     } catch (err) {
       // A failed lookup must not break the turn: fall back to no web tools,
@@ -481,7 +483,7 @@ export class BabyPandaAgent extends EventEmitter {
         'failed to load web api keys',
         err,
       );
-      this.requestTools = buildTools(false);
+      this.requestTools = buildTools(false, this.modelSupportsImages());
       return false;
     }
   }
@@ -936,80 +938,156 @@ export class BabyPandaAgent extends EventEmitter {
                 }
               };
 
-              const executeToolCall = async () => {
-                const MCPTools: Tool[] = [];
-                const subAgentRuns: { call: Tool; run: Promise<void> }[] = [];
-                const flushBatch = async () => {
-                  for (const batched of MCPTools) {
-                    await executeSingleMcpTool(batched);
-                  }
-                  MCPTools.length = 0;
-                };
-                for (const rawcall of toolCallsT) {
-                  const call: Tool = {
-                    id: rawcall.id,
-                    name: rawcall.function.name,
-                    arguments: JSON.parse(rawcall.function.arguments),
+              // Executes one view_image call: reads the image off disk, then
+              // records a plain status line as the tool result and hands the
+              // image itself back to the conversation as a user message — the
+              // chat-completions tool role only carries text, so the image has
+              // to ride on a user message for the model to see it. The image
+              // messages are collected here and appended after every tool
+              // result of this batch, because tool messages must immediately
+              // follow the assistant message that called them.
+              const pendingImageMessages: UserMessage[] = [];
+              const executeViewImage = async (call: Tool) => {
+                const parsed = ViewImageCallSchema.safeParse(call.arguments);
+                if (!parsed.success) {
+                  const errorMessage = `Tool Call Syntax Error : received bad arguments for view_image tool here is what you send ${JSON.stringify(call.arguments)} and here is the parsing error ${parsed.error}`;
+                  const toolErrorMessage: ToolMessage = {
+                    role: Role.tool,
+                    tool_call_id: call.id,
+                    content: errorMessage,
                   };
-                  if (call.name === 'shell') {
-                    // run pending non-shell tools first so execution order is
-                    // preserved, then handle the shell call itself — it must
-                    // never be skipped, otherwise no permission prompt is sent
-                    // and the CLI stays stuck on "running"
-                    if (MCPTools.length !== 0) {
-                      await flushBatch();
-                    }
-                    await executeShellCall(call);
-                  } else if (call.name === 'write' || call.name === 'edit') {
-                    // file mutations run individually (after flushing pending
-                    // tools) so the before-snapshot is taken right before the
-                    // mutation, in execution order
-                    await flushBatch();
-                    await executeSingleMcpTool(call);
-                  } else if (call.name === 'sub_agent') {
-                    await flushBatch();
-                    // Start the subagent without awaiting it here so several
-                    // subagent calls in this batch can run concurrently.
-                    subAgentRuns.push({
-                      call,
-                      run: executeSubAgentCall({
-                        parent: this,
-                        call,
-                        persistAndEmitResult,
-                      }),
-                    });
-                  } else {
-                    MCPTools.push(call);
-                  }
+                  await createMessage(this.sessionId, JSON.stringify(toolErrorMessage), Role.tool);
+                  this.messages.push(toolErrorMessage);
+                  throw new ToolError(errorMessage);
                 }
-                // If their is no shell tool call then just execute all
-                if (MCPTools.length !== 0) {
-                  await flushBatch();
-                }
-                if (subAgentRuns.length !== 0) {
-                  const settledRuns = await Promise.allSettled(
-                    subAgentRuns.map((subAgentRun) => subAgentRun.run),
+                try {
+                  const dataUrl = await imagePathToURL(parsed.data.path);
+                  const imageMessage: UserMessage = {
+                    role: Role.user,
+                    content: [
+                      { type: 'text', text: `[view_image] ${parsed.data.path}` },
+                      { type: 'image', image: dataUrl },
+                    ],
+                  };
+                  await persistAndEmitResult(
+                    call,
+                    `Image loaded: ${parsed.data.path}`,
+                    true,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
                   );
-                  for (const [index, settledRun] of settledRuns.entries()) {
-                    if (settledRun.status !== 'rejected') continue;
-                    // A subagent can reject before it persists its own result
-                    // (session creation, dynamic import, result persistence).
-                    // Record a failed tool result so the call never stays
-                    // running and the CLI never shows "no result recorded".
-                    const call = subAgentRuns[index]!.call;
-                    const errorMessage = `Subagent execution failed before producing a result: ${errorToString(
-                      settledRun.reason,
-                    )}`;
-                    await persistAndEmitResult(
-                      call,
-                      errorMessage,
-                      false,
-                      errorMessage,
-                      undefined,
-                      undefined,
-                      undefined,
-                    );
+                  pendingImageMessages.push(imageMessage);
+                } catch (error) {
+                  const message = errorToString(error);
+                  await persistAndEmitResult(
+                    call,
+                    message,
+                    false,
+                    message,
+                    undefined,
+                    undefined,
+                    undefined,
+                  );
+                }
+              };
+
+              const executeToolCall = async () => {
+                // Tool messages must immediately follow the assistant message
+                // that called them, so images are appended only after every
+                // tool result of this batch, including subagents. The flush
+                // lives in a finally so a mid-batch ToolError does not drop
+                // the images that were already collected.
+                const flushPendingImages = async () => {
+                  for (const imageMessage of pendingImageMessages.splice(0)) {
+                    await createMessage(this.sessionId, JSON.stringify(imageMessage), Role.user);
+                    this.messages.push(imageMessage);
                   }
+                };
+                try {
+                  const MCPTools: Tool[] = [];
+                  const subAgentRuns: { call: Tool; run: Promise<void> }[] = [];
+                  const flushBatch = async () => {
+                    for (const batched of MCPTools) {
+                      await executeSingleMcpTool(batched);
+                    }
+                    MCPTools.length = 0;
+                  };
+                  for (const rawcall of toolCallsT) {
+                    const call: Tool = {
+                      id: rawcall.id,
+                      name: rawcall.function.name,
+                      arguments: JSON.parse(rawcall.function.arguments),
+                    };
+                    if (call.name === 'shell') {
+                      // run pending non-shell tools first so execution order is
+                      // preserved, then handle the shell call itself — it must
+                      // never be skipped, otherwise no permission prompt is sent
+                      // and the CLI stays stuck on "running"
+                      if (MCPTools.length !== 0) {
+                        await flushBatch();
+                      }
+                      await executeShellCall(call);
+                    } else if (call.name === 'write' || call.name === 'edit') {
+                      // file mutations run individually (after flushing pending
+                      // tools) so the before-snapshot is taken right before the
+                      // mutation, in execution order
+                      await flushBatch();
+                      await executeSingleMcpTool(call);
+                    } else if (call.name === 'view_image') {
+                      // Preserve call order: run any batched MCP tools first,
+                      // then read the image. The image itself rides the user
+                      // message appended after this batch.
+                      await flushBatch();
+                      await executeViewImage(call);
+                    } else if (call.name === 'sub_agent') {
+                      await flushBatch();
+                      // Start the subagent without awaiting it here so several
+                      // subagent calls in this batch can run concurrently.
+                      subAgentRuns.push({
+                        call,
+                        run: executeSubAgentCall({
+                          parent: this,
+                          call,
+                          persistAndEmitResult,
+                        }),
+                      });
+                    } else {
+                      MCPTools.push(call);
+                    }
+                  }
+                  // If their is no shell tool call then just execute all
+                  if (MCPTools.length !== 0) {
+                    await flushBatch();
+                  }
+                  if (subAgentRuns.length !== 0) {
+                    const settledRuns = await Promise.allSettled(
+                      subAgentRuns.map((subAgentRun) => subAgentRun.run),
+                    );
+                    for (const [index, settledRun] of settledRuns.entries()) {
+                      if (settledRun.status !== 'rejected') continue;
+                      // A subagent can reject before it persists its own result
+                      // (session creation, dynamic import, result persistence).
+                      // Record a failed tool result so the call never stays
+                      // running and the CLI never shows "no result recorded".
+                      const call = subAgentRuns[index]!.call;
+                      const errorMessage = `Subagent execution failed before producing a result: ${errorToString(
+                        settledRun.reason,
+                      )}`;
+                      await persistAndEmitResult(
+                        call,
+                        errorMessage,
+                        false,
+                        errorMessage,
+                        undefined,
+                        undefined,
+                        undefined,
+                      );
+                    }
+                  }
+                } finally {
+                  await flushPendingImages();
                 }
               };
               await executeToolCall();
@@ -1131,7 +1209,7 @@ export class BabyPandaAgent extends EventEmitter {
    * change it mid-session, and a stale answer would either reject a valid
    * image or send one the endpoint refuses.
    */
-  private modelSupportsImages(): boolean {
+  protected modelSupportsImages(): boolean {
     return Models[this.provider].models[this.model]?.multimodal ?? false;
   }
 

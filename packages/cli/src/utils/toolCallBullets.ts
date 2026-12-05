@@ -107,6 +107,7 @@ const VERBS: Record<string, string> = {
 	add_content_to_memory: 'updating memory',
 	addSkill: 'adding skill',
 	sub_agent: 'spawning subagent',
+	view_image: 'viewing',
 };
 
 function firstStringArg(args: Record<string, unknown>): string | undefined {

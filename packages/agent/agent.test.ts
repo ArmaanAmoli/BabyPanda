@@ -1,5 +1,8 @@
 import { describe, expect, mock, test } from 'bun:test';
 import { Readable } from 'node:stream';
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ContentType, Role, type MessagesArray } from '@baby-panda/types';
 import { ProvidersEnum } from './config/models';
 
@@ -806,6 +809,203 @@ describe('subagent tool results', () => {
       expect(okToolRecord.success).toBe(true);
       expect(okResult.success).toBe(true);
       expect(okResult.content).toBe('Subagent finished: second task');
+    } finally {
+      server.stop();
+    }
+  });
+});
+
+describe('view_image tool', () => {
+  // A 1x1 transparent PNG.
+  const PNG_1X1 = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  );
+
+  function sse(payloads: Record<string, unknown>[]): string {
+    return (
+      payloads.map((payload) => `data: ${JSON.stringify(payload)}\n\n`).join('') +
+      'data: [DONE]\n\n'
+    );
+  }
+
+  function toolCallReply(id: string, args: object): string {
+    return sse([
+      {
+        choices: [
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id,
+                  type: 'function',
+                  function: { name: 'view_image', arguments: JSON.stringify(args) },
+                },
+              ],
+            },
+            finish_reason: null,
+          },
+        ],
+      },
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ]);
+  }
+
+  function textReply(text: string): string {
+    return sse([{ choices: [{ delta: { content: text }, finish_reason: 'stop' }] }]);
+  }
+
+  test('serves the image to the model as a user message after the tool result', async () => {
+    persistedMessages.length = 0;
+    const dir = mkdtempSync(join(tmpdir(), 'view-image-'));
+    const imagePath = join(dir, 'pixel.png');
+    writeFileSync(imagePath, PNG_1X1);
+
+    const requestBodies: {
+      messages?: { role?: string; content?: unknown }[];
+      tools?: { function?: { name?: string } }[];
+    }[] = [];
+
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as (typeof requestBodies)[number];
+        requestBodies.push(body);
+        const response =
+          requestBodies.length === 1
+            ? toolCallReply('call-view-1', { path: imagePath })
+            : textReply('I see a single dark pixel.');
+        return new Response(response, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-view-image',
+      );
+      await agent.message({ role: Role.user, content: 'what is in this image?' });
+
+      expect(requestBodies).toHaveLength(2);
+      // view_image is advertised to a multimodal model.
+      expect(requestBodies[0]!.tools?.some((tool) => tool.function?.name === 'view_image')).toBe(
+        true,
+      );
+
+      const second = requestBodies[1]!.messages ?? [];
+      const toolIndex = second.findIndex((message) => message.role === 'tool');
+      const imageIndex = second.findIndex(
+        (message) => message.role === 'user' && Array.isArray(message.content),
+      );
+      expect(toolIndex).toBeGreaterThanOrEqual(0);
+      // The tool result is a plain status line — no image payload in it.
+      expect(typeof second[toolIndex]!.content).toBe('string');
+      expect(String(second[toolIndex]!.content)).toContain('Image loaded:');
+      // The image follows the tool result as a user message.
+      expect(imageIndex).toBeGreaterThan(toolIndex);
+      const parts = second[imageIndex]!.content as {
+        type: string;
+        image_url?: { url: string };
+        text?: string;
+      }[];
+      const imagePart = parts.find((part) => part.type === 'image_url');
+      expect(imagePart?.image_url?.url.startsWith('data:image/png;base64,')).toBe(true);
+
+      // Persisted history keeps both the tool record and the image message.
+      const persistedTool = persistedMessages.find(
+        (message) => message.role === Role.tool && message.content.includes('call-view-1'),
+      );
+      expect(persistedTool).toBeDefined();
+      expect(JSON.parse(persistedTool!.content)).toMatchObject({
+        success: true,
+        tool_call_id: 'call-view-1',
+      });
+      const persistedImage = persistedMessages.find(
+        (message) =>
+          message.role === Role.user && message.content.includes('data:image/png;base64,'),
+      );
+      expect(persistedImage).toBeDefined();
+    } finally {
+      server.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('an oversized image is refused and no image message is persisted', async () => {
+    persistedMessages.length = 0;
+    const dir = mkdtempSync(join(tmpdir(), 'view-image-big-'));
+    const bigPath = join(dir, 'big.png');
+    writeFileSync(bigPath, '');
+    truncateSync(bigPath, 21 * 1024 * 1024);
+
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as { messages?: { role?: string }[] };
+        const firstRequest = !(body.messages ?? []).some((message) => message.role === 'tool');
+        const response = firstRequest
+          ? toolCallReply('call-big', { path: bigPath })
+          : textReply('could not view it');
+        return new Response(response, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-view-image-big',
+      );
+      await agent.message({ role: Role.user, content: 'look at this huge file' });
+
+      const record = persistedMessages.find(
+        (message) => message.role === Role.tool && message.content.includes('call-big'),
+      );
+      expect(record).toBeDefined();
+      const parsed = JSON.parse(record!.content) as { content: string; success: boolean };
+      expect(parsed.success).toBe(false);
+      expect(parsed.content).toContain('20 MB');
+      // No image was injected into the history.
+      expect(
+        persistedMessages.some(
+          (message) => message.role === Role.user && message.content.includes('data:image'),
+        ),
+      ).toBe(false);
+    } finally {
+      server.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('view_image is not offered to a text-only model', async () => {
+    const sent: { tools?: { function?: { name?: string } }[] }[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        sent.push((await request.json()) as (typeof sent)[number]);
+        return new Response(textReply('ok'), {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-view-image-text-only',
+      );
+      await agent.setModel('nvidia/nemotron-3-ultra-550b-a55b', ProvidersEnum.Nvidia);
+      await agent.message({ role: Role.user, content: 'hi' });
+
+      expect(sent.length).toBeGreaterThan(0);
+      expect(sent[0]!.tools?.some((tool) => tool.function?.name === 'view_image')).toBe(false);
     } finally {
       server.stop();
     }

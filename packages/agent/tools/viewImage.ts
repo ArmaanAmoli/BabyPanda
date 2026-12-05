@@ -1,0 +1,60 @@
+import { stat } from 'node:fs/promises';
+import { resolve } from 'node:path';
+
+/**
+ * Cap on the image handed to the model: 20 MB of image data, same as the
+ * clipboard paste cap. Base64 data URLs inflate by ~4/3, so a decoded-byte
+ * estimate is used after re-encoding too — a small highly-compressible file
+ * must not balloon into a bigger payload than a pasted screenshot would.
+ */
+export const VIEW_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+
+function estimateDecodedBytes(dataUrl: string): number {
+  const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+  return Math.floor((base64.length * 3) / 4);
+}
+
+/**
+ * Reads an image file and returns it as a data URL, at its original
+ * resolution (nothing is rescaled or re-encoded beyond what `Bun.Image`
+ * needs to emit a data URL). Paths are resolved against the process cwd.
+ *
+ * Throws with a readable message when the file is missing, not a regular
+ * file, unreadable, over the 20 MB cap, or not decodable as an image — the
+ * caller turns that into a failed tool result.
+ */
+export async function imagePathToURL(path: string): Promise<string> {
+  const resolved = resolve(path);
+
+  let size: number;
+  try {
+    const stats = await stat(resolved);
+    if (!stats.isFile()) {
+      throw new Error('not a regular file');
+    }
+    size = stats.size;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`cannot read image at ${resolved}: ${reason}`);
+  }
+  if (size === 0) {
+    throw new Error(`cannot read image at ${resolved}: file is empty`);
+  }
+  if (size > VIEW_IMAGE_MAX_BYTES) {
+    throw new Error(
+      `image at ${resolved} exceeds the 20 MB limit (${(size / 1024 / 1024).toFixed(1)} MB)`,
+    );
+  }
+
+  let dataUrl: string;
+  try {
+    dataUrl = await Bun.file(resolved).image().dataurl();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`cannot decode ${resolved} as an image: ${reason}`);
+  }
+  if (estimateDecodedBytes(dataUrl) > VIEW_IMAGE_MAX_BYTES) {
+    throw new Error(`image at ${resolved} exceeds the 20 MB limit after re-encoding`);
+  }
+  return dataUrl;
+}
