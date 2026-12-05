@@ -15,7 +15,7 @@ import cliSlashCommands from './pages/cli-slash-commands';
 import cliShortcuts from './pages/cli-shortcuts';
 import sessions from './pages/sessions';
 import providers from './pages/providers';
-import toolsAndMcp from './pages/tools-and-mcp';
+import tools from './pages/tools';
 import memory from './pages/memory';
 import contextManagement from './pages/context-management';
 import architecture from './pages/architecture';
@@ -36,7 +36,7 @@ export const DOC_PAGES: DocPage[] = [
   cliShortcuts,
   sessions,
   providers,
-  toolsAndMcp,
+  tools,
   memory,
   contextManagement,
   architecture,

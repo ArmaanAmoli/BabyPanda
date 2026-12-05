@@ -9,28 +9,22 @@ import type {
   ToolMessage,
   WsToolCallRequest,
   WsToolResultEvent,
-  WsToolCallStats,
-  WsToolPageResult,
   ToolResultRecord,
   CompactionEventPayload,
-  ToolName,
 } from '@baby-panda/types';
 import {
   ContentType,
   LogType,
   ReasoningEffort,
-  ShellCallSchema,
   ToolError,
   EXA_PROVIDER,
-  ViewImageCallSchema,
 } from '@baby-panda/types';
 import { Role } from '@baby-panda/types';
 import type { SkillMessage } from '@baby-panda/types';
-import type { UrlApi, Tool, ToolResult } from './types';
+import type { UrlApi } from './types';
 import { MessageQueueEvents } from './types';
-import { existsSync, lstatSync, mkdirSync, writeFileSync, promises as fsPromises } from 'fs';
+import { existsSync, lstatSync, mkdirSync, writeFileSync } from 'fs';
 import { EventEmitter } from 'events';
-import { MCPClient } from './mcp/client';
 import {
   getMessages,
   getSession,
@@ -59,15 +53,10 @@ import {
   wrapSkillContent,
 } from '@baby-panda/utils';
 import type { SkillEventPayload } from '@baby-panda/types';
-import { shell } from './mcp/tools/Shell/shell';
-import type { ShellResult } from './mcp/tools/Shell/shell';
-import { runSandboxed, type SandboxResult } from './mcp/tools/Shell/sandbox';
-import { imagePathToURL } from './tools/viewImage';
 import { AgentToolCallSchema, type AgentToolCall } from './config/tools';
 import { baseTools, buildTools, type ModelTool } from './config/tools';
 import { getAgentInstructions } from './memory/services/fetchAgentInstructions';
-import { createMCPServer } from './mcp/index';
-import { executeSubAgentCall } from './subagent/executeSubAgent';
+import { ToolExecutor, errorToString, type ToolResultPayload } from './tools/executor';
 
 const MAX_REQUEST_RETRY = 3;
 const cwd = process.cwd();
@@ -81,22 +70,6 @@ const WEB_TOOLS_UNAVAILABLE_INSTRUCTION =
   'configured. Do not attempt to browse the web or claim to have searched it. ' +
   'If the task needs current information from the internet, tell the user they ' +
   'can enable it with the /web-api-keys command.';
-
-function countLines(text: string): number {
-  if (text.length === 0) return 0;
-  return text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
-}
-
-/** Renders any thrown value as a one-line message for the transcript. */
-function errorToString(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === 'string') return error;
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
-}
 
 /**
  * Number of image parts carried by a message list.
@@ -127,136 +100,13 @@ function parseToolArguments(raw: string): Record<string, unknown> {
   return {};
 }
 
-/** Extract the concatenated text of an MCP CallToolResult. */
-function mcpResultText(result: unknown): string {
-  if (typeof result === 'string') return result;
-  if (result != null && typeof result === 'object' && 'content' in result) {
-    const content = (result as { content: unknown }).content;
-    if (Array.isArray(content)) {
-      return content
-        .map((item) =>
-          item != null &&
-          typeof item === 'object' &&
-          'text' in item &&
-          typeof (item as { text: unknown }).text === 'string'
-            ? (item as { text: string }).text
-            : '',
-        )
-        .join('');
-    }
-  }
-  return JSON.stringify(result ?? '');
-}
-
-/** Per-tool stats for the CLI bullets, derived from arguments + result text. */
-function computeToolStats(
-  name: ToolName,
-  args: Record<string, unknown>,
-  resultText: string,
-  failed: boolean,
-): WsToolCallStats | undefined {
-  if (failed) return undefined;
-  switch (name) {
-    case 'write': {
-      const content = typeof args['content'] === 'string' ? (args['content'] as string) : '';
-      return { lines: countLines(content) };
-    }
-    case 'edit': {
-      const oldStr = typeof args['old_str'] === 'string' ? (args['old_str'] as string) : '';
-      const newStr = typeof args['new_str'] === 'string' ? (args['new_str'] as string) : '';
-      return { added: countLines(newStr), removed: countLines(oldStr) };
-    }
-    case 'grep': {
-      try {
-        const parsed: unknown = JSON.parse(resultText);
-        const stdout =
-          parsed != null &&
-          typeof parsed === 'object' &&
-          typeof (parsed as { stdout?: unknown }).stdout === 'string'
-            ? ((parsed as { stdout: string }).stdout as string)
-            : '';
-        return { matches: stdout.split('\n').filter((line) => line.length > 0).length };
-      } catch {
-        return undefined;
-      }
-    }
-    case 'web_search': {
-      try {
-        const parsed: unknown = JSON.parse(resultText);
-        return Array.isArray(parsed) ? { results: parsed.length } : undefined;
-      } catch {
-        return undefined;
-      }
-    }
-    default:
-      return undefined;
-  }
-}
-
-/** Per-URL outcomes for get_web_page: one entry per requested URL. */
-function computeToolPages(
-  name: ToolName,
-  args: Record<string, unknown>,
-  resultText: string,
-  error: string | undefined,
-): WsToolPageResult[] | undefined {
-  if (name !== 'get_web_page') return undefined;
-  const urls = Array.isArray(args['url'])
-    ? (args['url'] as unknown[]).filter((item): item is string => typeof item === 'string')
-    : [];
-  if (error !== undefined) {
-    return urls.map((url) => ({ url, success: false, error }));
-  }
-  try {
-    const parsed: unknown = JSON.parse(resultText);
-    const returned = new Set(
-      Array.isArray(parsed)
-        ? parsed
-            .map((item) =>
-              item != null &&
-              typeof item === 'object' &&
-              typeof (item as { url?: unknown }).url === 'string'
-                ? (item as { url: string }).url
-                : undefined,
-            )
-            .filter((url): url is string => url !== undefined)
-        : [],
-    );
-    return urls.map((url) =>
-      returned.has(url)
-        ? { url, success: true }
-        : { url, success: false, error: 'no content returned for this url' },
-    );
-  } catch {
-    return urls.map((url) => ({ url, success: false, error: 'unparseable result' }));
-  }
-}
-
-/**
- * File content immediately before a write/edit mutation. Returns null when
- * the file does not exist (new file), undefined for non-file tools.
- */
-async function captureBeforeContent(
-  name: ToolName,
-  args: Record<string, unknown>,
-): Promise<string | null | undefined> {
-  if (name !== 'write' && name !== 'edit') return undefined;
-  const filePath = args['path'];
-  if (typeof filePath !== 'string') return undefined;
-  try {
-    return await fsPromises.readFile(filePath, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
 export class BabyPandaAgent extends EventEmitter {
   client: BabyPandaClient;
   private isRunning = false;
   private messageQueue: MessageQueueEvents[] = [];
   private userMessageQueue: UserMessage[] = [];
   protected messages: MessagesArray = [];
-  private mcpClient: MCPClient;
+  private readonly toolExecutor: ToolExecutor;
   private cwd = cwd;
   public projectDirectoryName = '';
   private contextWindow: number = 0;
@@ -265,7 +115,6 @@ export class BabyPandaAgent extends EventEmitter {
   private permissionWaiters = new Map<string, (granted: boolean) => void>(); // tool call id - permissionGranted
   private readonly activeSubAgents = new Set<PermissionAwareAgent>();
   private alwaysAllowBash = false; // when close session we reset this variable thats why not stored in db
-  private sandbox = false;
 
   instructions: string;
   model: string;
@@ -284,7 +133,6 @@ export class BabyPandaAgent extends EventEmitter {
     super();
     this.sessionId = sessionId;
     this.projectDirectoryName = process.cwd().replaceAll('/', '-').replace('-', '');
-    this.mcpClient = new MCPClient(this.sessionId, this.projectDirectoryName);
     this.client = new BabyPandaClient({ url, apikey }, sessionId);
     this.provider = ProvidersEnum.Nvidia;
     this.model = 'minimaxai/minimax-m3.1-flash';
@@ -310,19 +158,21 @@ export class BabyPandaAgent extends EventEmitter {
       role: Role.system,
       content: this.instructions + `user current working directory: "${this.cwd}"`,
     };
+    this.toolExecutor = new ToolExecutor({
+      parent: this,
+      onToolResult: (result) => this.persistAndEmitToolResult(result),
+      requestPermission: (permission) => this.requestToolPermission(permission),
+      onImageMessage: (message) => this.persistImageMessage(message),
+    });
   }
 
   public async init() {
     await ensureExistanceOfRequiredFolders();
-    await this.connectToMCP();
     // Restore the model settings persisted on the session row before the
     // context is built, so a resumed session continues with the model and
     // reasoning effort the user last used instead of the defaults.
     await this.restoreModelSettings();
     this.messages = await this.createContext();
-  }
-  protected async connectToMCP() {
-    await this.mcpClient.connectToServer(createMCPServer());
   }
   private async getNoMessages() {
     const session = await getSession(this.sessionId);
@@ -331,13 +181,10 @@ export class BabyPandaAgent extends EventEmitter {
     }
     this.numberOfMessages = session[0].messagesCount;
   }
-  public setSandbox(sandbox: boolean) {
-    this.sandbox = sandbox;
-  }
   private async getMessageHistory(index: number = 0): Promise<MessagesArray> {
     const messageHistoryFromDb = await getMessages(this.sessionId, index);
-    // Stored rows may miss `role` (or hold MCP-shaped content), so every entry
-    // is normalized before the history is used for LLM requests.
+    // Stored rows may miss `role` (or hold legacy tool-message content), so
+    // every entry is normalized before the history is used for LLM requests.
     return cleanMessages(messageHistoryFromDb);
   }
 
@@ -519,6 +366,66 @@ export class BabyPandaAgent extends EventEmitter {
   /** Removes a subagent once its run is finished. */
   unregisterActiveSubAgent(subAgent: PermissionAwareAgent) {
     this.activeSubAgents.delete(subAgent);
+  }
+
+  /**
+   * Tool channel for the executor: persists the tool result, pushes it onto
+   * the in-flight message list and notifies the CLI, so the status of a call
+   * is visible live and after reload. A successful addSkill also refreshes
+   * the skills system message so the new skill is listed for the model right
+   * away instead of after the next compaction.
+   */
+  private async persistAndEmitToolResult(result: ToolResultPayload) {
+    const { call, content, success, error, before, stats, pages } = result;
+    const record: ToolResultRecord = {
+      role: Role.tool,
+      tool_call_id: call.id,
+      content,
+      success,
+      ...(error !== undefined ? { error } : {}),
+      ...(before !== undefined ? { before } : {}),
+      ...(stats !== undefined ? { stats } : {}),
+      ...(pages !== undefined ? { pages } : {}),
+    };
+    await createMessage(this.sessionId, JSON.stringify(record), Role.tool);
+    this.messages.push(record);
+    const event: WsToolResultEvent = {
+      id: call.id,
+      name: call.name,
+      success,
+      ...(error !== undefined ? { error } : {}),
+      ...(before !== undefined ? { before } : {}),
+      ...(stats !== undefined ? { stats } : {}),
+      ...(pages !== undefined ? { pages } : {}),
+    };
+    this.emit(ContentType.tool_result, event);
+    if (call.name === 'addSkill' && success) {
+      await this.syncSkillsInstruction();
+    }
+  }
+
+  /**
+   * Permission channel for the executor: emits the request and waits for the
+   * user's decision (unless always-allow is on). Kept on the agent so the CLI
+   * keeps calling `setPermission` / `setAllowAlwaysTrue` unchanged.
+   */
+  private async requestToolPermission(permission: UserPermission): Promise<boolean> {
+    if (this.alwaysAllowBash === true) {
+      return true;
+    }
+    this.emit(ContentType.permission, permission);
+    return this.waitForPermission(permission.toolCallId);
+  }
+
+  /**
+   * Image channel for the executor: persists a view_image image message and
+   * appends it after the batch's tool messages, because tool results must
+   * directly follow the assistant message that called them (images ride on
+   * user messages in the chat-completions tool role).
+   */
+  private async persistImageMessage(message: UserMessage) {
+    await createMessage(this.sessionId, JSON.stringify(message), Role.user);
+    this.messages.push(message);
   }
 
   private llmRawReplyIsEmpty(reply: RawReplyChunkFromLLM) {
@@ -810,297 +717,15 @@ export class BabyPandaAgent extends EventEmitter {
               }));
               this.emit(ContentType.tool_call, toolCallRequests);
 
-              // Persists the extended tool row and notifies the CLI, so a
-              // call's status/before/stats are visible live and after reload.
-              const persistAndEmitResult = async (
-                call: Tool,
-                content: string,
-                success: boolean,
-                error: string | undefined,
-                before: string | null | undefined,
-                stats: WsToolCallStats | undefined,
-                pages: WsToolPageResult[] | undefined,
-              ) => {
-                const record: ToolResultRecord = {
-                  role: Role.tool,
-                  tool_call_id: call.id,
-                  content,
-                  success,
-                  ...(error !== undefined ? { error } : {}),
-                  ...(before !== undefined ? { before } : {}),
-                  ...(stats !== undefined ? { stats } : {}),
-                  ...(pages !== undefined ? { pages } : {}),
-                };
-                await createMessage(this.sessionId, JSON.stringify(record), Role.tool);
-                this.messages.push(record);
-                const event: WsToolResultEvent = {
-                  id: call.id,
-                  name: call.name,
-                  success,
-                  ...(error !== undefined ? { error } : {}),
-                  ...(before !== undefined ? { before } : {}),
-                  ...(stats !== undefined ? { stats } : {}),
-                  ...(pages !== undefined ? { pages } : {}),
-                };
-                this.emit(ContentType.tool_result, event);
-              };
-
-              // Executes one non-shell tool and reports the outcome. write/edit
-              // always run through here individually so `before` is captured
-              // immediately before that mutation (a later edit to the same file
-              // must not reuse an older snapshot).
-              const executeSingleMcpTool = async (call: Tool) => {
-                const args = call.arguments ?? {};
-                const before = await captureBeforeContent(call.name, args);
-                const raw: ToolResult = await this.mcpClient.callToolRaw(call);
-                const content = JSON.stringify(raw);
-                const resultText = mcpResultText(raw.result);
-                const stats = computeToolStats(call.name, args, resultText, raw.error != null);
-                const pages = computeToolPages(call.name, args, resultText, raw.error);
-                await persistAndEmitResult(
-                  call,
-                  content,
-                  raw.error == null,
-                  raw.error,
-                  before,
-                  stats,
-                  pages,
-                );
-                // A successful addSkill changes what getSkillsFiles() returns:
-                // refresh the skills system message so the new skill is listed
-                // for the model right away instead of after the next compaction.
-                if (call.name === 'addSkill' && raw.error == null) {
-                  await this.syncSkillsInstruction();
-                }
-              };
-
-              // Executes one shell call: validates the arguments, asks the
-              // user for permission (unless always-allow is on), runs the
-              // command (sandboxed when enabled) and reports the outcome.
-              const executeShellCall = async (call: Tool) => {
-                const parsed = ShellCallSchema.safeParse(call.arguments);
-                if (!parsed.success) {
-                  const errorMessage = `Tool Call Syntax Error : received bad arguments for bash tool here is what you send ${JSON.stringify(call.arguments)} and here is the parsing error ${parsed.error}`;
-                  const toolErrorMessage: ToolMessage = {
-                    role: Role.tool,
-                    tool_call_id: call.id,
-                    content: errorMessage,
-                  };
-                  await createMessage(this.sessionId, JSON.stringify(toolErrorMessage), Role.tool);
-                  this.messages.push(toolErrorMessage);
-                  throw new ToolError(errorMessage);
-                }
-                const permissionObject: UserPermission = {
-                  toolCallId: call.id,
-                  permission: false,
-                  content: parsed.data.command,
-                };
-                let granted: boolean = this.alwaysAllowBash === true;
-                if (!granted) {
-                  this.emit(ContentType.permission, permissionObject);
-                  granted = await this.waitForPermission(permissionObject.toolCallId);
-                }
-
-                if (granted) {
-                  let rawResult: ShellResult | SandboxResult;
-
-                  if (this.sandbox) {
-                    rawResult = await runSandboxed({
-                      workspace: process.cwd(),
-                      command: parsed.data.command,
-                      timeoutMs: parsed.data.timeout,
-                    });
-                  } else {
-                    rawResult = await shell(parsed.data.command, parsed.data.timeout!);
-                  }
-
-                  await persistAndEmitResult(
-                    call,
-                    JSON.stringify(rawResult),
-                    true,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                  );
-                } else {
-                  const deniedMessage =
-                    '[PERMISSION DENIED] Command execution denied by user. Ask the user for clarification or alternative instructions.';
-                  await persistAndEmitResult(
-                    call,
-                    deniedMessage,
-                    false,
-                    deniedMessage,
-                    undefined,
-                    undefined,
-                    undefined,
-                  );
-                }
-              };
-
-              // Executes one view_image call: reads the image off disk, then
-              // records a plain status line as the tool result and hands the
-              // image itself back to the conversation as a user message — the
-              // chat-completions tool role only carries text, so the image has
-              // to ride on a user message for the model to see it. The image
-              // messages are collected here and appended after every tool
-              // result of this batch, because tool messages must immediately
-              // follow the assistant message that called them.
-              const pendingImageMessages: UserMessage[] = [];
-              const executeViewImage = async (call: Tool) => {
-                const parsed = ViewImageCallSchema.safeParse(call.arguments);
-                if (!parsed.success) {
-                  const errorMessage = `Tool Call Syntax Error : received bad arguments for view_image tool here is what you send ${JSON.stringify(call.arguments)} and here is the parsing error ${parsed.error}`;
-                  const toolErrorMessage: ToolMessage = {
-                    role: Role.tool,
-                    tool_call_id: call.id,
-                    content: errorMessage,
-                  };
-                  await createMessage(this.sessionId, JSON.stringify(toolErrorMessage), Role.tool);
-                  this.messages.push(toolErrorMessage);
-                  throw new ToolError(errorMessage);
-                }
-                try {
-                  const dataUrl = await imagePathToURL(parsed.data.path);
-                  const imageMessage: UserMessage = {
-                    role: Role.user,
-                    isToolResult: true,
-                    content: [
-                      { type: 'text', text: `[view_image] ${parsed.data.path}` },
-                      { type: 'image', image: dataUrl },
-                    ],
-                  };
-                  await persistAndEmitResult(
-                    call,
-                    `Image loaded: ${parsed.data.path}`,
-                    true,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                  );
-                  pendingImageMessages.push(imageMessage);
-                } catch (error) {
-                  const message = errorToString(error);
-                  await persistAndEmitResult(
-                    call,
-                    message,
-                    false,
-                    message,
-                    undefined,
-                    undefined,
-                    undefined,
-                  );
-                }
-              };
-
-              const executeToolCall = async () => {
-                // Tool messages must immediately follow the assistant message
-                // that called them, so images are appended only after every
-                // tool result of this batch, including subagents. The flush
-                // lives in a finally so a mid-batch ToolError does not drop
-                // the images that were already collected.
-                const flushPendingImages = async () => {
-                  for (const imageMessage of pendingImageMessages.splice(0)) {
-                    await createMessage(this.sessionId, JSON.stringify(imageMessage), Role.user);
-                    this.messages.push(imageMessage);
-                  }
-                };
-                try {
-                  const MCPTools: Tool[] = [];
-                  const subAgentRuns: { call: Tool; run: Promise<void> }[] = [];
-                  const flushBatch = async () => {
-                    for (const batched of MCPTools) {
-                      await executeSingleMcpTool(batched);
-                    }
-                    MCPTools.length = 0;
-                  };
-                  for (const rawcall of toolCallsT) {
-                    const call: Tool = {
-                      id: rawcall.id,
-                      name: rawcall.function.name,
-                      arguments: JSON.parse(rawcall.function.arguments),
-                    };
-                    if (call.name === 'shell') {
-                      // run pending non-shell tools first so execution order is
-                      // preserved, then handle the shell call itself — it must
-                      // never be skipped, otherwise no permission prompt is sent
-                      // and the CLI stays stuck on "running"
-                      if (MCPTools.length !== 0) {
-                        await flushBatch();
-                      }
-                      await executeShellCall(call);
-                    } else if (call.name === 'write' || call.name === 'edit') {
-                      // file mutations run individually (after flushing pending
-                      // tools) so the before-snapshot is taken right before the
-                      // mutation, in execution order
-                      await flushBatch();
-                      await executeSingleMcpTool(call);
-                    } else if (call.name === 'view_image') {
-                      // Preserve call order: run any batched MCP tools first,
-                      // then read the image. The image itself rides the user
-                      // message appended after this batch.
-                      await flushBatch();
-                      await executeViewImage(call);
-                    } else if (call.name === 'sub_agent') {
-                      await flushBatch();
-                      // Start the subagent without awaiting it here so several
-                      // subagent calls in this batch can run concurrently.
-                      subAgentRuns.push({
-                        call,
-                        run: executeSubAgentCall({
-                          parent: this,
-                          call,
-                          persistAndEmitResult,
-                        }),
-                      });
-                    } else {
-                      MCPTools.push(call);
-                    }
-                  }
-                  // If their is no shell tool call then just execute all
-                  if (MCPTools.length !== 0) {
-                    await flushBatch();
-                  }
-                  if (subAgentRuns.length !== 0) {
-                    const settledRuns = await Promise.allSettled(
-                      subAgentRuns.map((subAgentRun) => subAgentRun.run),
-                    );
-                    for (const [index, settledRun] of settledRuns.entries()) {
-                      if (settledRun.status !== 'rejected') continue;
-                      // A subagent can reject before it persists its own result
-                      // (session creation, dynamic import, result persistence).
-                      // Record a failed tool result so the call never stays
-                      // running and the CLI never shows "no result recorded".
-                      const call = subAgentRuns[index]!.call;
-                      const errorMessage = `Subagent execution failed before producing a result: ${errorToString(
-                        settledRun.reason,
-                      )}`;
-                      await persistAndEmitResult(
-                        call,
-                        errorMessage,
-                        false,
-                        errorMessage,
-                        undefined,
-                        undefined,
-                        undefined,
-                      );
-                    }
-                  }
-                } finally {
-                  await flushPendingImages();
-                }
-              };
-              await executeToolCall();
+              await this.toolExecutor.executeTool(toolCallsT);
 
               this.messageQueue.push(MessageQueueEvents.toolCallDone);
-              // to-do save messages code below this
             } catch (err) {
               if (err! instanceof ToolError) {
                 // tool specific errors were already added.
                 const fullErrMessage = `An error occurred while resolving tool call: ${err instanceof Error ? `${err.message} ${err.cause}` : err}`;
                 void logError(
-                  LogType.mcp,
+                  LogType.agent,
                   this.projectDirectoryName,
                   this.sessionId,
                   'error while resolving tool call',
@@ -1109,7 +734,7 @@ export class BabyPandaAgent extends EventEmitter {
                 reject(fullErrMessage);
               } else {
                 void logError(
-                  LogType.mcp,
+                  LogType.agent,
                   this.projectDirectoryName,
                   this.sessionId,
                   'tool call failed',

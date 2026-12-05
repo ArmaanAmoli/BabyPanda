@@ -4,11 +4,6 @@ import type {ProviderInfo} from '../services/requests';
 import {ReasoningEffort} from '@baby-panda/types';
 
 export interface SettingsContextValue {
-	sandbox: {
-		sandbox: boolean;
-		setSandBox: React.Dispatch<SetStateAction<boolean>>;
-	};
-
 	responding: {
 		responding: boolean;
 		setResponding: React.Dispatch<SetStateAction<boolean>>;
@@ -35,7 +30,6 @@ export interface SettingsContextValue {
 export const SettingsContext = createContext<SettingsContextValue | null>(null);
 
 export function SettingsProvider({children}: {children: React.ReactNode}) {
-	const [sandbox, setSandBox] = useState(false);
 	const [responding, setResponding] = useState(false);
 	const [compacting, setCompacting] = useState(false);
 	const [providers, setProviders] = useState<ProviderInfo[]>([]);
@@ -48,7 +42,6 @@ export function SettingsProvider({children}: {children: React.ReactNode}) {
 		reasoningEfforts: Object.values(ReasoningEffort),
 	});
 	const value: SettingsContextValue = {
-		sandbox: {sandbox, setSandBox},
 		responding: {responding, setResponding},
 		compaction: {compacting, setCompacting},
 		providers: {providers, setProviders},

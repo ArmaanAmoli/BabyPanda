@@ -56,7 +56,7 @@ const page: DocPage = {
     {
       kind: 'code',
       lang: 'text',
-      code: '  216 │ export class BabyPandaAgent extends EventEmitter {\n  217 │   client: BabyPandaClient;\n+ 218 │   private sandbox = false;\n  219 │',
+      code: '  216 │ export class BabyPandaAgent extends EventEmitter {\n  217 │   client: BabyPandaClient;\n  218 │',
     },
     {
       kind: 'p',

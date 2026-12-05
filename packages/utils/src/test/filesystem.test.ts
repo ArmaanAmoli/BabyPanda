@@ -37,14 +37,14 @@ describe('error logging', () => {
   test('combines all log types into the same session file and creates no per-type files', async () => {
     rmSync(projectDir, { recursive: true, force: true });
     await logError(LogType.agent, PROJECT, 'sess2', 'agent failure', undefined, baseDir);
-    await logError(LogType.mcp, PROJECT, 'sess2', 'mcp failure', new Error('tool down'), baseDir);
+    await logError(LogType.cli, PROJECT, 'sess2', 'cli failure', new Error('tool down'), baseDir);
 
     const contents = readFileSync(path.join(projectDir, 'sess2.log'), 'utf8');
     expect(contents).toContain('[agent]');
-    expect(contents).toContain('[mcp]');
+    expect(contents).toContain('[cli]');
     // No eager per-type files are created.
     expect(existsSync(path.join(projectDir, 'agent.log'))).toBeFalse();
-    expect(existsSync(path.join(projectDir, 'mcp.log'))).toBeFalse();
+    expect(existsSync(path.join(projectDir, 'cli.log'))).toBeFalse();
   });
 
   test('flattens a multi-level cause chain onto one line', async () => {

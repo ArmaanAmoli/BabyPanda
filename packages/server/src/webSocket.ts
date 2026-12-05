@@ -181,9 +181,6 @@ const websocketHandler = (c: Context, next: Next) => {
           case WsEventTypes.setting: {
             const agent = agentStore.get(sessionId);
             const setting = parse.setting;
-            if (setting.sandbox != undefined) {
-              agent?.setSandbox(setting.sandbox);
-            }
             if (setting.apiKey !== undefined) {
               agent?.client.setApiKey(setting.apiKey);
             }

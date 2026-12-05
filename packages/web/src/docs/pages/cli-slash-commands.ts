@@ -23,7 +23,6 @@ const page: DocPage = {
         ['`/provider`', 'Switch provider'],
         ['`/model`', 'Switch model'],
         ['`/efforts`', 'Set reasoning effort'],
-        ['`/sandbox`', 'Toggle the shell sandbox'],
         ['`/api-key`', 'Change the saved Nvidia or Exa API key'],
         ['`/web-api-keys`', 'Add or change the Exa key for web search'],
         ['`/rename-session`', 'Rename this session'],
@@ -62,19 +61,6 @@ const page: DocPage = {
       variant: 'warning',
       title: 'TODO — the error message is stale',
       text: '`executeCommand` validates against the whole `ReasoningEffort` enum (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) but its error text still reads “effort must be one of: none, low, medium, high”. The message under-reports what is actually accepted.',
-    },
-    { kind: 'heading', level: 2, text: '/sandbox' },
-    {
-      kind: 'p',
-      text: 'Takes one argument, `enable` or `disable`. `enable` turns the bubblewrap sandbox on for shell calls; `disable` turns it off.',
-    },
-    {
-      kind: 'list',
-      items: [
-        '`/sandbox` with **no** argument is a no-op — it changes nothing and reports nothing.',
-        'Any other argument throws. (The error text has a typo: it says `diable`.)',
-        'The sandbox is Linux-only; anywhere else it throws rather than silently running unsandboxed.',
-      ],
     },
     { kind: 'heading', level: 2, text: '/api-key' },
     {
@@ -131,7 +117,6 @@ const page: DocPage = {
       kind: 'list',
       items: [
         '`/provider`, `/model` and `/efforts` only change the **current** session. The choice is persisted on the session row, so reopening that session restores it — but a new session starts from the defaults.',
-        '`/sandbox` is not persisted. It lives on the agent instance, so closing the session resets it.',
         'Nothing here touches the database schema or the migrations.',
       ],
     },

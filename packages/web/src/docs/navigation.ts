@@ -22,7 +22,7 @@ export const DOC_GROUPS: DocGroup[] = [
   {
     title: 'Concepts',
     tab: 'documentation',
-    pages: ['sessions', 'providers', 'tools-and-mcp', 'memory', 'context-management'],
+    pages: ['sessions', 'providers', 'tools', 'memory', 'context-management'],
   },
   {
     title: 'Architecture',

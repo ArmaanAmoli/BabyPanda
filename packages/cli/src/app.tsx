@@ -70,7 +70,6 @@ const SLASH_COMMANDS: {name: string; description: string}[] = [
 	{name: 'provider', description: 'switch provider'},
 	{name: 'model', description: 'switch model'},
 	{name: 'efforts', description: 'set reasoning effort'},
-	{name: 'sandbox', description: 'toggle shell sandbox'},
 	{
 		name: 'web-api-keys',
 		description: 'add or change the Exa key for web search',
@@ -599,9 +598,6 @@ export default function App() {
 					setting,
 				};
 
-				if (setting.sandbox != undefined) {
-					settings.sandbox.setSandBox(setting.sandbox);
-				}
 				if (setting.reasoningEffort !== undefined) {
 					settings.model.setModelState({
 						reasoningEffort: setting.reasoningEffort,
@@ -1091,19 +1087,6 @@ export default function App() {
 					>
 						{clipboardStatus}
 					</Text>
-				</Box>
-			)}
-			{settings.sandbox.sandbox && (
-				<Box
-					position="absolute"
-					top={0}
-					right={2}
-					paddingX={1}
-					paddingY={0}
-					borderStyle="round"
-					borderColor="#7fc7a4"
-				>
-					<Text color="#9fe3bd">{'Sandboxing Enabled'}</Text>
 				</Box>
 			)}
 		</Box>

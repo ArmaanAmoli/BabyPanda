@@ -5,10 +5,10 @@ import {
   type SubAgentPurpose,
   type ToolName,
 } from '@baby-panda/types';
-import { BabyPandaAgent } from '../agent';
-import { buildTools } from '../config/tools';
-import exploreInstructions from '../memory/BabyPanda/ExploreSubAgent.md' with { type: 'text' };
-import planInstructions from '../memory/BabyPanda/PlanSubAgent.md' with { type: 'text' };
+import { BabyPandaAgent } from '../../agent';
+import { buildTools } from '../../config/tools';
+import exploreInstructions from '../../memory/BabyPanda/ExploreSubAgent.md' with { type: 'text' };
+import planInstructions from '../../memory/BabyPanda/PlanSubAgent.md' with { type: 'text' };
 
 type Mode = 'async' | 'sync';
 
@@ -79,12 +79,11 @@ export class BabyPandaSubAgent extends BabyPandaAgent {
   }
 
   /**
-   * A subagent starts with an isolated context and its own MCP connection. It
-   * deliberately does not load the parent's conversation history: the parent
-   * must provide all necessary context in the subagent prompt.
+   * A subagent starts with an isolated context. It deliberately does not
+   * load the parent's conversation history: the parent must provide all
+   * necessary context in the subagent prompt.
    */
   override async init(): Promise<void> {
-    await this.connectToMCP();
     this.messages = [
       this.systemInstructions,
       { role: Role.system, content: PURPOSE_INSTRUCTIONS[this.purpose] },

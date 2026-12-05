@@ -1,26 +1,26 @@
 import type { DocPage } from '../types';
 
 const page: DocPage = {
-  slug: 'tools-and-mcp',
+  slug: 'tools',
   group: 'Concepts',
   category: 'Concepts',
-  title: 'Tools and MCP',
+  title: 'Tools',
   subtitle: 'What the agent can do to your machine, and how each call is shown to you.',
   blocks: [
     {
       kind: 'p',
-      text: 'Every capability the model has is an MCP tool. The agent builds an `McpServer` in-process, connects a `Client` to it over an in-memory transport pair, and advertises the resulting tool list to the provider. Because both ends live in the same process there is no stdio pipe to spawn — but the boundary is the real MCP one, so a tool could just as easily be served by a separate process.',
+      text: 'Every capability the model has is a tool. The agent executes tools in-process through a single executor (`packages/agent/tools/executor.ts`) — there is no separate server or transport. The model sees a tool list built by the agent on every request, and tool calls are dispatched to native in-process implementations with per-call argument validation.',
     },
     { kind: 'heading', level: 2, text: 'How tools are wired' },
     {
       kind: 'code',
       lang: 'ts',
-      title: 'packages/agent/mcp/index.ts',
-      code: "export function createMCPServer(): McpServer {\n  const server = new McpServer({ name: 'baby-panda/mcp', version: '1.0.0' });\n\n  server.registerTool(\n    'read',\n    { description: 'Read content of a file', inputSchema: ReadToolSchema },\n    async (args) => {\n      const text: string = await read(args);\n      return { content: [{ type: 'text', text }] };\n    },\n  );\n\n  // …\n  return server;\n}",
+      title: 'packages/agent/tools/executor.ts',
+      code: "async executeTool(calls: AgentToolCall[]): Promise<void> {\n  for (const rawcall of calls) {\n    const call = {\n      id: rawcall.id,\n      name: rawcall.function.name,\n      arguments: JSON.parse(rawcall.function.arguments),\n    };\n    const result = await this.invokeNativeTool(call.name, args);\n    await this.onToolResult(result); // persist, emit, notify the CLI\n  }\n}",
     },
     {
       kind: 'p',
-      text: 'The client lists the tools on connect and maps each one to the `{name, description, input_schema}` shape the provider expects. The tool list sent with a request is rebuilt every turn, so a key saved mid-session takes effect on the next one.',
+      text: 'Arguments are validated against each tool’s schema before anything runs; a bad call becomes a tool error the model can read and correct. The tool list sent with a request is rebuilt every turn, so a key saved mid-session takes effect on the next one. Write and edit calls capture a before-snapshot, `shell` asks for permission first, and `view_image` and `sub_agent` are handled specially, but every call flows through the same executor.',
     },
     { kind: 'heading', level: 2, text: 'The tool list' },
     {
@@ -53,7 +53,7 @@ const page: DocPage = {
     { kind: 'heading', level: 2, text: 'Permissions' },
     {
       kind: 'p',
-      text: 'A tool call does not run until you allow it. The agent emits a permission event carrying the tool name and its arguments, the server forwards it to the terminal, and the terminal asks. The agent parks a waiter keyed by the tool-call id and resumes when the decision arrives.',
+      text: 'Shell commands do not run until you allow them. The agent emits a permission event carrying the command, the server forwards it to the terminal, and the terminal asks. The agent parks a waiter keyed by the tool-call id and resumes when the decision arrives. Other tools run without prompting.',
     },
     {
       kind: 'table',
@@ -67,11 +67,6 @@ const page: DocPage = {
     {
       kind: 'p',
       text: 'The "always allow" flag is deliberately not persisted: it lives on the agent instance, so closing the session resets it.',
-    },
-    { kind: 'heading', level: 2, text: 'The shell sandbox' },
-    {
-      kind: 'p',
-      text: '`/sandbox` toggles an optional bubblewrap sandbox for shell calls. It unshares the pid, uts, ipc and cgroup namespaces, bind-mounts the host filesystem read-only except for the workspace, and drops network access. It is Linux-only — anywhere else the sandbox throws rather than silently running unsandboxed.',
     },
     { kind: 'heading', level: 2, text: 'How tool calls render' },
     {

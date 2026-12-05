@@ -248,7 +248,7 @@ export async function list(path: string) {
     return result;
   } catch (e) {
     throw new Error(
-      `/packages/agent/mcp/tools/filesystem.ts:134:142 Error occured in list tool ${e}`,
+      `/packages/agent/tools/filesystem.ts:134:142 Error occured in list tool ${e}`,
       { cause: e },
     );
   }
@@ -289,7 +289,7 @@ export async function del(path: string, options?: RmOptions) {
     return true;
   } catch (e) {
     throw new Error(
-      `/packages/agent/mcp/tools/filesystem.ts:173:179 Error occured in delete tool ${e}`,
+      `/packages/agent/tools/filesystem.ts:173:179 Error occured in delete tool ${e}`,
       { cause: e },
     );
   }

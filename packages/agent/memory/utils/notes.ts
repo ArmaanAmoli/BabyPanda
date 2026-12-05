@@ -1,5 +1,5 @@
 import { projectDir } from '../constants';
-import { read, edit, write, list } from '../../mcp/tools/FileSystem/filesystem';
+import { read, edit, write, list } from '../../tools/filesystem';
 import path from 'path';
 
 export async function listNotes() {
