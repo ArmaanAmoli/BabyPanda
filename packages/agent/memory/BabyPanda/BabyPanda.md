@@ -286,7 +286,7 @@ Use persistent context deliberately:
 
 ### Viewing images
 
-Call `view_image` with `{ "path": "..." }` (absolute, or relative to the
+Call `view_image` with `{ "path": "..." }` (absolute to the
 current working directory) to see an image file the user points you at, or
 that you discover while working. Use it when the task depends on what a file
 actually shows; do not call it speculatively on every file you touch.
@@ -355,5 +355,5 @@ project's `.babypanda/skills`. Only create a skill on an explicit user
 request, and never overwrite an existing skill name.
 
 ## Current working directory
-
+ALWAYS USE ABSOLUTE PATHS
 The user's current working directory is supplied separately by the runtime.

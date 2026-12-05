@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import { spawn } from 'child_process';
 import * as readline from 'readline';
 import * as gl from 'glob';
-import path from 'path';
+import Path , { resolve } from 'path';
 import { GREP_FLAGS } from '@baby-panda/types';
 
 interface ReadArgs {
@@ -88,7 +88,9 @@ name or a nearby comment) to uniquely identify the location you mean.`,
 export async function write(path: string, content: string) {
   //create new file
   try {
-    await fs.promises.writeFile(path, content);
+    const resolvedPath = resolve(path)
+    await fs.promises.mkdir(Path.dirname(resolvedPath) , {recursive:true});
+    await fs.promises.writeFile(resolvedPath, content);
     return true;
   } catch (err) {
     throw new Error(`An error occured while writing file: ${err}`, { cause: err });
@@ -137,7 +139,7 @@ function normalizeGrepFlag(flag?: string): string[] {
 
 /** `--exclude-dir` args for every excluded directory the target is not inside. */
 function excludedDirArgs(searchPath: string): string[] {
-  const segments = path.resolve(searchPath).split(path.sep);
+  const segments = Path.resolve(searchPath).split(Path.sep);
   return EXCLUDED_DIRS.filter((dir) => !segments.includes(dir)).map(
     (dir) => `--exclude-dir=${dir}`,
   );
