@@ -6,8 +6,8 @@
  * neutrals, so a green or red pixel always answers "did this succeed?", "was
  * this line added?" or "did this fail?".
  *
- * The sandbox badge and clipboard toast deliberately keep their own lighter
- * palette and are not defined here.
+ * The clipboard toast deliberately keeps its own lighter palette and is not
+ * defined here.
  */
 
 /** Tool-call status. Yellow also covers "waiting for permission". */
