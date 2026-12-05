@@ -84,8 +84,9 @@ their own text paste and never forward it; text pasting stays on bracketed
 paste as described above.
 
 - The reader is Linux/WSL-only: it tries `wl-paste`, then `xclip`, then falls
-  back to `powershell.exe` through WSL interop, which downscales the image to
-  at most 1568 px on its long side. Any source is capped at 20 MB of base64.
+  back to `powershell.exe` through WSL interop, which re-encodes the image as
+  a PNG at its original resolution (nothing is downscaled). Any source is
+  capped at 20 MB of image data; a larger image is rejected.
 - Both kinds of copy work: image data (a screenshot, or a browser's _Copy
   image_) and a file copied in Explorer, which puts only a path on the
   clipboard — the fallback then reads the file back from disk and re-encodes
