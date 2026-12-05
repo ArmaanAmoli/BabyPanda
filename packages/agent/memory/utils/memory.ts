@@ -1,4 +1,4 @@
-import { read, write } from '../../mcp/tools/FileSystem/filesystem';
+import { read, write } from '../../tools/filesystem';
 import { ensureExistanceOfRequiredFolders, memoryFile } from '../constants';
 
 //write memory

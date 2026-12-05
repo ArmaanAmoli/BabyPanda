@@ -10,8 +10,8 @@ import {
   type WsToolResultEvent,
 } from '@baby-panda/types';
 import { createSession, deleteSession } from '@baby-panda/db';
-import type { BabyPandaAgent } from '../agent';
-import type { Tool } from '../types';
+import type { BabyPandaAgent } from '../../agent';
+import type { Tool } from '../../types';
 
 /** Persists a tool result and emits the CLI event for it. */
 export type PersistToolResult = (
