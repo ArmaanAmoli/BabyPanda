@@ -25,10 +25,8 @@ import {
 	truncateEnd,
 } from '../utils/formatLink';
 import {DiffViewer} from './DiffViewer';
-import {DIFF_ADDED_TEXT, DIFF_REMOVED_TEXT, TEXT_WHITE} from '../theme';
-
-/** Muted grey for secondary text: hints, command continuation, error detail. */
-const MUTED_TEXT = '#8a7f7f';
+import {DIFF_ADDED_TEXT, DIFF_REMOVED_TEXT} from '../theme';
+import {renderInlineMarkdown} from '../utils/renderMarkdown';
 
 export interface ToolCallMessageProps {
 	batch: ToolCallBatch;
@@ -149,11 +147,11 @@ export function ToolCallMessage({
 			<Box key={index} height={1} flexShrink={0}>
 				<Text color={statusColor(row.status)}>■</Text>
 				<Text> </Text>
-				<Text color={TEXT_WHITE} wrap="truncate">
+				<Text wrap="truncate">
 					{row.callCount} tool{row.callCount === 1 ? '' : 's'}
 				</Text>
 				{!expanded && canExpand && (
-					<Text color={MUTED_TEXT} wrap="truncate">
+					<Text dimColor wrap="truncate">
 						{' '}
 						· click to expand
 					</Text>
@@ -171,7 +169,9 @@ export function ToolCallMessage({
 				? osc8Link(bullet.link, display)
 				: display;
 		} else {
-			targetText = truncateEnd(bullet.target, targetMax);
+			targetText = renderInlineMarkdown(truncateEnd(bullet.target, targetMax), {
+				literal: bullet.targetKind === 'literal',
+			});
 		}
 
 		return (
@@ -186,12 +186,13 @@ export function ToolCallMessage({
 					{bulletGlyph(bullet.status)}
 				</Text>
 				<Text> </Text>
-				<Text color={TEXT_WHITE} wrap="truncate">
-					{bullet.verb}
-				</Text>
+				<Text wrap="truncate">{bullet.verb}</Text>
 				<Text> </Text>
 				<Text> </Text>
-				<Text dimColor wrap="truncate">
+				{/* literal targets emit no SGR of their own, so ink's dim
+				    survives; inline-markdown targets do, so they stay default
+				    foreground to avoid half-dimmed output */}
+				<Text dimColor={bullet.targetKind === 'literal'} wrap="truncate">
 					{targetText}
 				</Text>
 				{bullet.diffStats !== undefined ? (
@@ -232,8 +233,8 @@ export function ToolCallMessage({
 						flexShrink={0}
 						paddingLeft={row.bullet.indent + 2}
 					>
-						<Text color={TEXT_WHITE} wrap="truncate">
-							{row.bullet.error ?? 'failed'}
+						<Text wrap="truncate">
+							{renderInlineMarkdown(row.bullet.error ?? 'failed')}
 						</Text>
 					</Box>
 				);
@@ -248,7 +249,7 @@ export function ToolCallMessage({
 						paddingLeft={row.bullet.indent + COMMAND_GAP}
 					>
 						<Text dimColor wrap="truncate">
-							{row.line}
+							{renderInlineMarkdown(row.line, {literal: true})}
 						</Text>
 					</Box>
 				);
