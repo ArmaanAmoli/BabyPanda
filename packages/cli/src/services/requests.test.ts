@@ -1,5 +1,5 @@
 import {describe, expect, mock, test} from 'bun:test';
-import {ContentType} from '@baby-panda/types';
+import {ContentType, Role} from '@baby-panda/types';
 
 // The service imports the server app for its fetches; this test only exercises
 // the pure history rebuild, so the server module is stubbed out.
@@ -85,5 +85,46 @@ describe('reloaded tool-call history', () => {
 		expect(batch.calls[0]?.error).toBeUndefined();
 		expect(batch.calls[1]?.status).toBe('failed');
 		expect(batch.calls[1]?.error).toBe('tool call interrupted');
+	});
+});
+
+describe('tool-result user rows (isToolResult)', () => {
+	test('a user row flagged as a tool result is not rendered as a user bubble', () => {
+		const rows = [
+			{
+				role: 'user',
+				isToolResult: true,
+				content: [
+					{type: 'text', text: '[view_image] /tmp/screenshot.png'},
+					{type: 'image', image: 'data:image/png;base64,AAA='},
+				],
+			},
+		];
+
+		expect(buildChatMessages(rows)).toEqual([]);
+	});
+
+	test('a real user message renders as a user bubble', () => {
+		const messages = buildChatMessages([
+			{role: 'user', content: 'what is in this image?'},
+		]);
+
+		expect(messages).toHaveLength(1);
+		expect(messages[0]!.content).toBe('what is in this image?');
+	});
+
+	test('rows written before the isToolResult flag existed still render', () => {
+		const messages = buildChatMessages([
+			{
+				role: 'user',
+				content: [
+					{type: 'text', text: '[image: image-1.png]'},
+					{type: 'image', image: 'data:image/png;base64,AAA='},
+				],
+			},
+		]);
+
+		expect(messages).toHaveLength(1);
+		expect(messages[0]!.role).toBe(Role.user);
 	});
 });

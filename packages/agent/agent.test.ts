@@ -895,6 +895,10 @@ describe('view_image tool', () => {
       expect(requestBodies[0]!.tools?.some((tool) => tool.function?.name === 'view_image')).toBe(
         true,
       );
+      // The CLI-only isToolResult flag must never reach the provider.
+      for (const body of requestBodies) {
+        expect(JSON.stringify(body)).not.toContain('isToolResult');
+      }
 
       const second = requestBodies[1]!.messages ?? [];
       const toolIndex = second.findIndex((message) => message.role === 'tool');

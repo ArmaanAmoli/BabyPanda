@@ -964,6 +964,7 @@ export class BabyPandaAgent extends EventEmitter {
                   const dataUrl = await imagePathToURL(parsed.data.path);
                   const imageMessage: UserMessage = {
                     role: Role.user,
+                    isToolResult: true,
                     content: [
                       { type: 'text', text: `[view_image] ${parsed.data.path}` },
                       { type: 'image', image: dataUrl },
@@ -1266,7 +1267,7 @@ export class BabyPandaAgent extends EventEmitter {
       const wrapped = wrapSkillContent(skill.name, content);
       const stored: SkillMessage = { role: Role.user, name: skill.name, content: wrapped };
       await createMessage(this.sessionId, JSON.stringify(stored), Role.skill);
-      this.messages.push(stored);
+      this.messages.push({ role: Role.user, content: wrapped });
       const payload: SkillEventPayload = { name: skill.name, ok: true };
       this.emit('skill', payload);
     } catch (err) {

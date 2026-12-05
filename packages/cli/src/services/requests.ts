@@ -274,6 +274,14 @@ export function buildChatMessages(messagesList: unknown[]): ChatMessage[] {
 				? Role.tool
 				: Role.user;
 
+		// A user row flagged as a tool result (e.g. the image view_image
+		// attaches) is rendered through the tool-call bullet, not as a user
+		// bubble. Rows written before the flag existed have no key and render
+		// as ordinary user messages.
+		if (role === Role.user && record.isToolResult === true) {
+			continue;
+		}
+
 		if (role === Role.tool) {
 			// merge this result row into the batch that owns the call id
 			const callId =

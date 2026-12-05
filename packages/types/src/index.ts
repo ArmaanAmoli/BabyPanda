@@ -101,6 +101,15 @@ export type ImageContentPart = z.infer<typeof ImageContentPartSchema>;
 export const UserMessageSchema = z.object({
   role: z.literal(Role.user),
   content: z.string().or(MultiModalContentSchema),
+  /**
+   * True when the message carries output produced by a tool (today: the
+   * image attached by `view_image`) rather than something the user typed.
+   * `.default(false)` inside `.optional()` keeps the property optional for
+   * literals (no need to repeat `false` everywhere) while rows written before
+   * the flag existed still parse to `false`, so the CLI can render real user
+   * messages only.
+   */
+  isToolResult: z.boolean().default(false).optional(),
 });
 
 export type UserMessage = z.infer<typeof UserMessageSchema>;

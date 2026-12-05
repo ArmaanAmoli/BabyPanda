@@ -129,6 +129,18 @@ describe('toProviderMessages', () => {
     ]);
   });
 
+  test('the CLI-only isToolResult flag never reaches the provider', () => {
+    const messages: MessagesArray = [
+      { role: Role.user, isToolResult: true, content: 'the image for your last tool call' },
+    ];
+    const converted = toProviderMessages(messages, true);
+    expect(converted[0]).toEqual({
+      role: Role.user,
+      content: 'the image for your last tool call',
+    });
+    expect(JSON.stringify(converted)).not.toContain('isToolResult');
+  });
+
   test('non-user messages are never rewritten, even with array content', () => {
     const messages = [
       { role: Role.system, content: 'sys' },
