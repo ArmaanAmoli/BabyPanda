@@ -108,9 +108,7 @@ describe('decodeClipboardImages', () => {
 
 	test('rejects an image past the 20 MB cap', () => {
 		// 20 MB + 1 byte of image data, base64-encoded.
-		const oversized = Buffer.alloc(MAX_IMAGE_BYTES + 1, 1).toString(
-			'base64',
-		);
+		const oversized = Buffer.alloc(MAX_IMAGE_BYTES + 1, 1).toString('base64');
 		expect(() =>
 			decodeClipboardImages(Buffer.from(oversized, 'utf8'), true),
 		).toThrow(/exceeds 20 MB/);

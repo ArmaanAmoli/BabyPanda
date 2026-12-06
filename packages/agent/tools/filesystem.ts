@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import { spawn } from 'child_process';
 import * as readline from 'readline';
 import * as gl from 'glob';
-import Path , { resolve } from 'path';
+import Path, { resolve } from 'path';
 import { GREP_FLAGS } from '@baby-panda/types';
 
 interface ReadArgs {
@@ -90,8 +90,8 @@ name or a nearby comment) to uniquely identify the location you mean.`,
 export async function write(path: string, content: string) {
   //create new file
   try {
-    const resolvedPath = resolve(path)
-    await fs.promises.mkdir(Path.dirname(resolvedPath) , {recursive:true});
+    const resolvedPath = resolve(path);
+    await fs.promises.mkdir(Path.dirname(resolvedPath), { recursive: true });
     await fs.promises.writeFile(resolvedPath, content);
     return true;
   } catch (err) {
@@ -101,7 +101,7 @@ export async function write(path: string, content: string) {
 
 export async function mkdir(path: string) {
   try {
-    await fs.promises.mkdir(resolve(path) , {recursive:true});
+    await fs.promises.mkdir(resolve(path), { recursive: true });
     return true;
   } catch (err) {
     throw new Error(`An error occured while making directory: ${err}`, { cause: err });
@@ -252,10 +252,9 @@ export async function list(path: string) {
     const result: string[] = await fs.promises.readdir(resolve(path));
     return result;
   } catch (e) {
-    throw new Error(
-      `Error occured in list tool ${e instanceof Error ? e.message : String(e)}`,
-      { cause: e },
-    );
+    throw new Error(`Error occured in list tool ${e instanceof Error ? e.message : String(e)}`, {
+      cause: e,
+    });
   }
 }
 

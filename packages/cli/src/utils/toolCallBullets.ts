@@ -249,7 +249,7 @@ export function buildBullets(calls: ToolCallEntry[]): BulletView[] {
 			const urls = Array.isArray(call.arguments['url'])
 				? (call.arguments['url'] as unknown[]).filter(
 						(item): item is string => typeof item === 'string',
-				  )
+					)
 				: [];
 			for (const rawUrl of urls) {
 				const url = rawUrl.replace(/\s+/g, '');
@@ -259,8 +259,8 @@ export function buildBullets(calls: ToolCallEntry[]): BulletView[] {
 						? 'done'
 						: 'failed'
 					: call.status === 'running'
-					? 'running'
-					: call.status;
+						? 'running'
+						: call.status;
 				bullets.push({
 					key: `${call.id}#${url}`,
 					callIds: [call.id],
@@ -286,10 +286,10 @@ export function buildBullets(calls: ToolCallEntry[]): BulletView[] {
 			call.name === 'web_search'
 				? `"${bulletTarget(call.arguments)}"`
 				: call.name === 'addSkill'
-				? addSkillTarget(call.arguments)
-				: call.name === 'sub_agent'
-				? subAgentTarget(call.arguments)
-				: bulletTarget(call.arguments);
+					? addSkillTarget(call.arguments)
+					: call.name === 'sub_agent'
+						? subAgentTarget(call.arguments)
+						: bulletTarget(call.arguments);
 		bullets.push({
 			key: call.id,
 			callIds: [call.id],

@@ -358,15 +358,15 @@ development data.
 
 ## Workspace packages
 
-| Package                                | Responsibility                                                                                                   |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| [`packages/cli`](./packages/cli)       | Ink/React terminal interface, session startup, WebSocket client, permissions, and streamed message rendering.    |
-| [`packages/server`](./packages/server) | Hono HTTP routes, WebSocket upgrade handling, agent lifecycle, and event forwarding.                             |
+| Package                                | Responsibility                                                                                                         |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| [`packages/cli`](./packages/cli)       | Ink/React terminal interface, session startup, WebSocket client, permissions, and streamed message rendering.          |
+| [`packages/server`](./packages/server) | Hono HTTP routes, WebSocket upgrade handling, agent lifecycle, and event forwarding.                                   |
 | [`packages/agent`](./packages/agent)   | NVIDIA chat client, agent loop, context construction, native tool execution, memory, compaction, and tool permissions. |
-| [`packages/db`](./packages/db)         | Drizzle schema, SQLite connection, migrations, and persistence methods.                                          |
-| [`packages/types`](./packages/types)   | Shared TypeScript types, enums, and Zod validation schemas.                                                      |
-| [`packages/utils`](./packages/utils)   | Cross-package helpers such as project naming and log writing.                                                    |
-| [`packages/web`](./packages/web)       | Landing page: React + Vite + Tailwind CSS single-page app (package name `web`).                                  |
+| [`packages/db`](./packages/db)         | Drizzle schema, SQLite connection, migrations, and persistence methods.                                                |
+| [`packages/types`](./packages/types)   | Shared TypeScript types, enums, and Zod validation schemas.                                                            |
+| [`packages/utils`](./packages/utils)   | Cross-package helpers such as project naming and log writing.                                                          |
+| [`packages/web`](./packages/web)       | Landing page: React + Vite + Tailwind CSS single-page app (package name `web`).                                        |
 
 ## HTTP and WebSocket endpoints
 

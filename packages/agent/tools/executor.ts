@@ -103,8 +103,8 @@ export function errorToString(error: unknown): string {
 
 function countLines(text: string): number {
   if (text.length === 0) return 0;
-  const split = text.split('\n')
-  return split.length - (split.at(-1)!='\n' ? 0 : 1);
+  const split = text.split('\n');
+  return split.length - (split.at(-1) != '\n' ? 0 : 1);
 }
 
 /** Per-tool stats for the CLI bullets, derived from arguments + result text. */
@@ -301,7 +301,15 @@ export class ToolExecutor {
               run: executeSubAgentCall({
                 parent: this.parent,
                 call,
-                persistAndEmitResult: (persistedCall, content, success, error, before, stats, pages) =>
+                persistAndEmitResult: (
+                  persistedCall,
+                  content,
+                  success,
+                  error,
+                  before,
+                  stats,
+                  pages,
+                ) =>
                   this.onToolResult({
                     call: persistedCall,
                     content,
@@ -320,7 +328,9 @@ export class ToolExecutor {
       }
       await flushPending();
       if (subAgentRuns.length > 0) {
-        const settledRuns = await Promise.allSettled(subAgentRuns.map((subAgentRun) => subAgentRun.run));
+        const settledRuns = await Promise.allSettled(
+          subAgentRuns.map((subAgentRun) => subAgentRun.run),
+        );
         for (const [index, settledRun] of settledRuns.entries()) {
           if (settledRun.status !== 'rejected') continue;
           // A subagent can reject before it persists its own result (session
@@ -331,7 +341,12 @@ export class ToolExecutor {
           const errorMessage = `Subagent execution failed before producing a result: ${errorToString(
             settledRun.reason,
           )}`;
-          await this.onToolResult({ call, content: errorMessage, success: false, error: errorMessage });
+          await this.onToolResult({
+            call,
+            content: errorMessage,
+            success: false,
+            error: errorMessage,
+          });
         }
       }
     } finally {
@@ -469,7 +484,9 @@ export class ToolExecutor {
             const message = `Skill "${parsed.data.name}" is user-only (disable-model-invocation) and cannot be invoked by the model.`;
             return { content: message, success: false, error: message };
           }
-          return ok(`Skill: ${skill.name} (${skill.source}) \n${await readSkillBody(skill.filePath)}`);
+          return ok(
+            `Skill: ${skill.name} (${skill.source}) \n${await readSkillBody(skill.filePath)}`,
+          );
         }
         case 'addSkill': {
           const parsed = AddSkillSchema.safeParse(args);

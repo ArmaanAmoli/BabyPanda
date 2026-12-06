@@ -356,5 +356,6 @@ project's `.babypanda/skills`. Only create a skill on an explicit user
 request, and never overwrite an existing skill name.
 
 ## Current working directory
+
 ALWAYS USE ABSOLUTE PATHS
 The user's current working directory is supplied separately by the runtime.

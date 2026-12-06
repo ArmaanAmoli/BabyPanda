@@ -16,7 +16,7 @@ const page: DocPage = {
       kind: 'code',
       lang: 'ts',
       title: 'packages/agent/tools/executor.ts',
-      code: "async executeTool(calls: AgentToolCall[]): Promise<void> {\n  for (const rawcall of calls) {\n    const call = {\n      id: rawcall.id,\n      name: rawcall.function.name,\n      arguments: JSON.parse(rawcall.function.arguments),\n    };\n    const result = await this.invokeNativeTool(call.name, args);\n    await this.onToolResult(result); // persist, emit, notify the CLI\n  }\n}",
+      code: 'async executeTool(calls: AgentToolCall[]): Promise<void> {\n  for (const rawcall of calls) {\n    const call = {\n      id: rawcall.id,\n      name: rawcall.function.name,\n      arguments: JSON.parse(rawcall.function.arguments),\n    };\n    const result = await this.invokeNativeTool(call.name, args);\n    await this.onToolResult(result); // persist, emit, notify the CLI\n  }\n}',
     },
     {
       kind: 'p',
