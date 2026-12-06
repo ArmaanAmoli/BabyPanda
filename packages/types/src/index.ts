@@ -498,7 +498,10 @@ export const AddSkillSchema = z.object({
   name: z
     .string()
     .nonempty()
-    .regex(/^[a-z]+(-+[a-z]+)*$/, 'lowercase letters and single hyphens only, e.g. "code-review"'),
+    .regex(
+      /^[a-z]+(-+[a-z0-9]+)*$/,
+      'lowercase letters and single hyphens only, e.g. "code-review"',
+    ),
   description: z.string().nonempty(),
   content: z.string().nonempty(),
   isGlobal: z.boolean().default(false),
