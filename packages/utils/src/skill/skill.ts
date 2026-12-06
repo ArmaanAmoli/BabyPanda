@@ -7,7 +7,10 @@ import { z } from 'zod';
 import skillsInstructions from './SKILLS.md' with { type: 'text' };
 import type { AddSkill } from '@baby-panda/types';
 
-const skillFoldersNameRegex = /^[a-z]+(-+[a-z]+)*$/;
+// Must stay in sync with the `name` regex of AddSkillSchema in
+// @baby-panda/types: a folder the addSkill tool can create must also be
+// discoverable here, otherwise the skill is written but stays invisible.
+const skillFoldersNameRegex = /^[a-z]+(-+[a-z0-9]+)*$/;
 
 // `arguments` / `argument-hint` are accepted both as plain strings
 // ("name type", "[name] [type]") and as YAML flow sequences, so both shapes

@@ -16,7 +16,7 @@ const page: DocPage = {
       kind: 'code',
       lang: 'ts',
       title: 'packages/agent/tools/executor.ts',
-      code: "async executeTool(calls: AgentToolCall[]): Promise<void> {\n  for (const rawcall of calls) {\n    const call = {\n      id: rawcall.id,\n      name: rawcall.function.name,\n      arguments: JSON.parse(rawcall.function.arguments),\n    };\n    const result = await this.invokeNativeTool(call.name, args);\n    await this.onToolResult(result); // persist, emit, notify the CLI\n  }\n}",
+      code: 'async executeTool(calls: AgentToolCall[]): Promise<void> {\n  for (const rawcall of calls) {\n    const call = {\n      id: rawcall.id,\n      name: rawcall.function.name,\n      arguments: JSON.parse(rawcall.function.arguments),\n    };\n    const result = await this.invokeNativeTool(call.name, args);\n    await this.onToolResult(result); // persist, emit, notify the CLI\n  }\n}',
     },
     {
       kind: 'p',
@@ -40,7 +40,7 @@ const page: DocPage = {
         ['`get_web_page`', 'Fetch the content of one or more web pages'],
         ['`add_content_to_memory`', 'Append a durable fact to project memory'],
         [
-          '`write_notes` / `list_notes` / `read_notes` / `edit_notes`',
+          '`write_notes` / `list_notes` / `read_notes` / `edit_notes` / `delete_notes`',
           'Task-scoped notes for the project',
         ],
         ['`readSkill` / `addSkill`', 'Read a skill’s instructions, or create a new one'],

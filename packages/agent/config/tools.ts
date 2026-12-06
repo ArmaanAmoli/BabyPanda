@@ -364,6 +364,21 @@ export const baseTools: ModelTool[] = [
   {
     type: 'function',
     function: {
+      name: 'delete_notes',
+      description: 'Delete a project notes file.',
+      parameters: {
+        type: 'object',
+        properties: {
+          fileName: { type: 'string' },
+        },
+        required: ['fileName'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'readSkill',
       description:
         'Read the SKILL.md instructions of a skill, so they can be followed for the current task.',

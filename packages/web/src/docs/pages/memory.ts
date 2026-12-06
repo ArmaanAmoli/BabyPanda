@@ -41,7 +41,7 @@ const page: DocPage = {
     { kind: 'heading', level: 2, text: 'Notes' },
     {
       kind: 'p',
-      text: 'Notes are the task-scoped counterpart. They live beside `MEMORY.md` as one Markdown file each, and are managed with four tools:',
+      text: 'Notes are the task-scoped counterpart. They live beside `MEMORY.md` as one Markdown file each, and are managed with five tools:',
     },
     {
       kind: 'table',
@@ -51,6 +51,7 @@ const page: DocPage = {
         ['`list_notes`', 'List the note files in the current project'],
         ['`read_notes`', 'Read a note, with an offset and a limit'],
         ['`edit_notes`', 'Replace an exact string inside a note'],
+        ['`delete_notes`', 'Delete a note file'],
       ],
     },
     {

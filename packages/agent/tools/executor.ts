@@ -33,7 +33,7 @@ import { webSearch } from './webSearch';
 import { getWebPage } from './getWebPageContent';
 import { imagePathToURL } from './viewImage';
 import { addToMemory } from '../memory/utils/memory';
-import { listNotes, readNotes, writeNotes, editNotes } from '../memory/utils/notes';
+import { listNotes, readNotes, writeNotes, editNotes, deleteNotes } from '../memory/utils/notes';
 import { executeSubAgentCall } from './subagent/executeSubAgent';
 
 const AddToMemorySchema = z.object({ content: z.string() });
@@ -50,6 +50,9 @@ const EditNotesSchema = z.object({
   fileName: z.string(),
   old_str: z.string(),
   new_str: z.string(),
+});
+const DeleteNotesSchema = z.object({
+  fileName: z.string(),
 });
 
 /** Payload handed to the tool-result channel for every finished tool call. */
@@ -100,8 +103,8 @@ export function errorToString(error: unknown): string {
 
 function countLines(text: string): number {
   if (text.length === 0) return 0;
-  const split = text.split('\n')
-  return split.length - (split.at(-1)!='\n' ? 0 : 1);
+  const split = text.split('\n');
+  return split.length - (split.at(-1) != '\n' ? 0 : 1);
 }
 
 /** Per-tool stats for the CLI bullets, derived from arguments + result text. */
@@ -298,7 +301,15 @@ export class ToolExecutor {
               run: executeSubAgentCall({
                 parent: this.parent,
                 call,
-                persistAndEmitResult: (persistedCall, content, success, error, before, stats, pages) =>
+                persistAndEmitResult: (
+                  persistedCall,
+                  content,
+                  success,
+                  error,
+                  before,
+                  stats,
+                  pages,
+                ) =>
                   this.onToolResult({
                     call: persistedCall,
                     content,
@@ -317,7 +328,9 @@ export class ToolExecutor {
       }
       await flushPending();
       if (subAgentRuns.length > 0) {
-        const settledRuns = await Promise.allSettled(subAgentRuns.map((subAgentRun) => subAgentRun.run));
+        const settledRuns = await Promise.allSettled(
+          subAgentRuns.map((subAgentRun) => subAgentRun.run),
+        );
         for (const [index, settledRun] of settledRuns.entries()) {
           if (settledRun.status !== 'rejected') continue;
           // A subagent can reject before it persists its own result (session
@@ -328,7 +341,12 @@ export class ToolExecutor {
           const errorMessage = `Subagent execution failed before producing a result: ${errorToString(
             settledRun.reason,
           )}`;
-          await this.onToolResult({ call, content: errorMessage, success: false, error: errorMessage });
+          await this.onToolResult({
+            call,
+            content: errorMessage,
+            success: false,
+            error: errorMessage,
+          });
         }
       }
     } finally {
@@ -447,6 +465,11 @@ export class ToolExecutor {
             await editNotes(parsed.data.fileName, parsed.data.old_str, parsed.data.new_str),
           );
         }
+        case 'delete_notes': {
+          const parsed = DeleteNotesSchema.safeParse(args);
+          if (!parsed.success) return invalidArgs('delete_notes', parsed.error);
+          return ok(await deleteNotes(parsed.data.fileName));
+        }
         case 'readSkill': {
           const parsed = ReadSkillSchema.safeParse(args);
           if (!parsed.success) return invalidArgs('readSkill', parsed.error);
@@ -461,7 +484,9 @@ export class ToolExecutor {
             const message = `Skill "${parsed.data.name}" is user-only (disable-model-invocation) and cannot be invoked by the model.`;
             return { content: message, success: false, error: message };
           }
-          return ok(`Skill: ${skill.name} (${skill.source}) \n${await readSkillBody(skill.filePath)}`);
+          return ok(
+            `Skill: ${skill.name} (${skill.source}) \n${await readSkillBody(skill.filePath)}`,
+          );
         }
         case 'addSkill': {
           const parsed = AddSkillSchema.safeParse(args);
