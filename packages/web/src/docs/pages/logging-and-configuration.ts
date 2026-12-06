@@ -5,7 +5,7 @@ const page: DocPage = {
   group: 'Architecture',
   category: 'Architecture',
   title: 'Logging and configuration',
-  subtitle: 'The four environment variables, and the one log file per session.',
+  subtitle: 'The five environment variables, and the one log file per session.',
   blocks: [
     {
       kind: 'p',
@@ -40,7 +40,19 @@ const page: DocPage = {
           '`7`',
           'How long a log file is kept before startup cleanup removes it',
         ],
+        [
+          '`BABYPANDA_RG_PATH`',
+          'No',
+          'First `rg` on PATH, or the auto-downloaded copy',
+          'Absolute path to a ripgrep binary for the `grep` tool. Must exist — the tool errors rather than silently falling back. Wins over both PATH and the auto-downloaded copy',
+        ],
       ],
+    },
+    {
+      kind: 'callout',
+      variant: 'note',
+      title: 'How the grep tool finds ripgrep',
+      text: 'The `grep` tool shells out to ripgrep; it does not bundle it. Resolution order: `BABYPANDA_RG_PATH` if set, then `rg` on `PATH`, then `~/.babypanda/bin/rg`. If neither of the first two exists, BabyPanda downloads a pinned ripgrep release (v15.1.0) into `~/.babypanda/bin/rg` on first use, so the first grep call may take a moment on a fresh machine and needs network access. If the download fails, install ripgrep yourself (`sudo apt install ripgrep`) or set `BABYPANDA_RG_PATH`. You only need this when `rg` is missing or you want a specific build.',
     },
     {
       kind: 'p',
@@ -56,7 +68,7 @@ const page: DocPage = {
     {
       kind: 'code',
       lang: 'text',
-      code: '~/.babypanda/\n├── db/\n│   ├── db.db           # IN_DEV_MODE=false (the default)\n│   └── db.test.db      # IN_DEV_MODE=true\n├── logs/\n│   └── <project>/<sessionId>.log\n└── projects/\n    └── <project>/\n        ├── MEMORY.md\n        └── <note>.md',
+      code: '~/.babypanda/\n├── bin/\n│   └── rg              # auto-downloaded ripgrep (only if neither rg on PATH nor BABYPANDA_RG_PATH is set)\n├── db/\n│   ├── db.db           # IN_DEV_MODE=false (the default)\n│   └── db.test.db      # IN_DEV_MODE=true\n├── logs/\n│   └── <project>/<sessionId>.log\n└── projects/\n    └── <project>/\n        ├── MEMORY.md\n        └── <note>.md',
     },
     {
       kind: 'p',

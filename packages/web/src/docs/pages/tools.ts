@@ -28,7 +28,7 @@ const page: DocPage = {
       head: ['Tool', 'What it does'],
       rows: [
         ['`read`', 'Read a file, with an optional line offset and limit'],
-        ['`grep`', 'Recursive content search returning `path:line:match` rows'],
+        ['`grep`', 'Ripgrep-backed recursive content search returning `path:line:match` rows'],
         ['`glob`', 'Find files matching a glob pattern'],
         ['`list`', 'List the entries of a folder'],
         ['`write`', 'Create or overwrite a file'],
@@ -86,7 +86,7 @@ const page: DocPage = {
       kind: 'callout',
       variant: 'note',
       title: 'Exit codes',
-      text: 'For `grep`, exit code 1 only means "no matches"; exit code 2 means grep itself failed, and that is surfaced as a tool error rather than an empty result.',
+      text: 'For `grep` (backed by ripgrep), exit code 1 only means "no matches"; exit code 2 means ripgrep itself failed, and that is surfaced as a tool error rather than an empty result. Output is capped at 50 KB; when the cap is hit the full output is written to `os.tmpdir()/babypanda/tool/grep-<timestamp>-<id>.txt` and the reply says so. Spill files older than 24 h are deleted opportunistically the next time a spill happens.',
     },
   ],
 };
