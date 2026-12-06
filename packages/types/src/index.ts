@@ -367,24 +367,47 @@ export const ReadToolSchema = z.object({
 });
 
 /**
- * Search flags the model may pass to the `grep` tool. `-r` (recursive) and
- * `-n` (line numbers) are always applied by the tool itself, so they are not
- * part of this list. Keep in sync with the allow-list enforced in
- * packages/agent/tools/filesystem.ts.
+ * Default cap on matching lines returned by the `grep` tool. Mirrors
+ * opencode's `FileSystem.DEFAULT_SEARCH_LIMIT`; the tool description quotes it.
  */
-export const GREP_FLAGS = ['i', 'w', 'v', 'F'] as const;
-export type GrepFlag = (typeof GREP_FLAGS)[number];
+export const DEFAULT_SEARCH_LIMIT = 100;
 
+/**
+ * Arguments for the ripgrep-backed `grep` tool. Field-for-field the same
+ * surface as opencode's grep (pattern/path/include/literal/caseSensitive/limit),
+ * expressed in zod rather than Effect Schema.
+ */
 export const GrepToolSchema = z.object({
-  path: z.string().describe('Directory or file to search'),
-  pattern: z.string().describe('Regular expression for searching'),
-  flag: z
-    .enum(GREP_FLAGS)
-    .describe(
-      'Optional search flags: i = ignore case, w = whole words only, v = select non-matching lines, F = literal string instead of a regex',
-    )
+  pattern: z
+    .string()
+    .min(1, 'Pattern must not be empty')
+    .describe('Regular expression or literal text to match in file contents.'),
+  path: z
+    .string()
+    .describe('File or directory to search. Defaults to the current working directory.')
     .optional(),
+  include: z
+    .string()
+    .describe('Glob pattern to filter files (for example, "*.js" or "*.{ts,tsx}")')
+    .optional(),
+  literal: z
+    .boolean()
+    .default(false)
+    .describe('Treat `pattern` as exact text instead of a regular expression (default: false).'),
+  caseSensitive: z.boolean().default(true).describe('Use case-sensitive matching (default: true).'),
+  limit: z
+    .number()
+    .int()
+    .positive()
+    .default(DEFAULT_SEARCH_LIMIT)
+    .describe(`Maximum number of matching lines to return (default: ${DEFAULT_SEARCH_LIMIT})`),
 });
+/**
+ * Arguments as the model supplies them: everything except `pattern` is
+ * optional; the tool applies the defaults (`literal=false`,
+ * `caseSensitive=true`, `limit=DEFAULT_SEARCH_LIMIT`) itself.
+ */
+export type GrepToolInput = z.input<typeof GrepToolSchema>;
 
 export const EditToolSchema = z.object({
   path: z.string().describe('Location of file'),

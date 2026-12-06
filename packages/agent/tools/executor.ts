@@ -27,7 +27,8 @@ import { getSkillByName, readSkillBody, writeSkill } from '@baby-panda/utils';
 import type { AgentToolCall } from '../config/tools';
 import type { Tool } from '../types';
 import type { BabyPandaAgent } from '../agent';
-import { read, grep, edit, glob, del, list, write, mkdir } from './filesystem';
+import { read, edit, glob, del, list, write, mkdir } from './filesystem';
+import { grep } from './grep';
 import { shell } from './shell';
 import { webSearch } from './webSearch';
 import { getWebPage } from './getWebPageContent';
@@ -128,13 +129,11 @@ function computeToolStats(
     case 'grep': {
       try {
         const parsed: unknown = JSON.parse(resultText);
-        const stdout =
-          parsed != null &&
-          typeof parsed === 'object' &&
-          typeof (parsed as { stdout?: unknown }).stdout === 'string'
-            ? ((parsed as { stdout: string }).stdout as string)
-            : '';
-        return { matches: stdout.split('\n').filter((line) => line.length > 0).length };
+        const matches =
+          parsed != null && typeof parsed === 'object'
+            ? (parsed as { matches?: unknown }).matches
+            : undefined;
+        return typeof matches === 'number' ? { matches } : undefined;
       } catch {
         return undefined;
       }
@@ -389,14 +388,14 @@ export class ToolExecutor {
         case 'grep': {
           const parsed = GrepToolSchema.safeParse(args);
           if (!parsed.success) return invalidArgs('grep', parsed.error);
-          const result = await grep(parsed.data.path, parsed.data.pattern, parsed.data.flag);
-          // Exit code 1 only means "no matches"; 2 means grep itself failed
-          // (bad pattern, missing path), which is worth surfacing as a tool error.
+          const result = await grep(parsed.data);
+          // Exit code 1 only means "no matches"; 2 means ripgrep itself failed
+          // (bad pattern, unreadable path), which is worth surfacing as a tool error.
           if (result.exitCode !== null && result.exitCode > 1) {
             return {
               content: JSON.stringify(result),
               success: false,
-              error: result.stderr.trim() || `grep exited with code ${result.exitCode}`,
+              error: result.stderr.trim() || `ripgrep exited with code ${result.exitCode}`,
             };
           }
           return ok(result);
