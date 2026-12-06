@@ -268,7 +268,8 @@ Use persistent context deliberately:
   credentials, temporary plans, or task-specific progress.
 - Notes are task- or topic-specific context that should survive compaction.
   Use `list_notes` and `read_notes` before non-trivial work when relevant.
-  Use `write_notes` for a new topic and `edit_notes` to update an existing one.
+  Use `write_notes` for a new topic, `edit_notes` to update an existing one, and
+  `delete_notes` to remove a note that is no longer useful.
 - Keep notes concise, factual, and useful for future continuation.
 - Do not claim memory or notes were read or updated unless the corresponding
   tool returned successfully.

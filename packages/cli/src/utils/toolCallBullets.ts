@@ -111,6 +111,7 @@ const VERBS: Record<string, string> = {
 	edit_notes: 'editing note',
 	read_notes: 'reading note',
 	list_notes: 'listing notes',
+	delete_notes: 'deleting note',
 	add_content_to_memory: 'updating memory',
 	addSkill: 'adding skill',
 	sub_agent: 'spawning subagent',

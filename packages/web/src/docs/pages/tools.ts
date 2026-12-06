@@ -40,7 +40,7 @@ const page: DocPage = {
         ['`get_web_page`', 'Fetch the content of one or more web pages'],
         ['`add_content_to_memory`', 'Append a durable fact to project memory'],
         [
-          '`write_notes` / `list_notes` / `read_notes` / `edit_notes`',
+          '`write_notes` / `list_notes` / `read_notes` / `edit_notes` / `delete_notes`',
           'Task-scoped notes for the project',
         ],
         ['`readSkill` / `addSkill`', 'Read a skill’s instructions, or create a new one'],

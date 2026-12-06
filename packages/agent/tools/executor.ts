@@ -33,7 +33,7 @@ import { webSearch } from './webSearch';
 import { getWebPage } from './getWebPageContent';
 import { imagePathToURL } from './viewImage';
 import { addToMemory } from '../memory/utils/memory';
-import { listNotes, readNotes, writeNotes, editNotes } from '../memory/utils/notes';
+import { listNotes, readNotes, writeNotes, editNotes, deleteNotes } from '../memory/utils/notes';
 import { executeSubAgentCall } from './subagent/executeSubAgent';
 
 const AddToMemorySchema = z.object({ content: z.string() });
@@ -50,6 +50,9 @@ const EditNotesSchema = z.object({
   fileName: z.string(),
   old_str: z.string(),
   new_str: z.string(),
+});
+const DeleteNotesSchema = z.object({
+  fileName: z.string(),
 });
 
 /** Payload handed to the tool-result channel for every finished tool call. */
@@ -446,6 +449,11 @@ export class ToolExecutor {
           return ok(
             await editNotes(parsed.data.fileName, parsed.data.old_str, parsed.data.new_str),
           );
+        }
+        case 'delete_notes': {
+          const parsed = DeleteNotesSchema.safeParse(args);
+          if (!parsed.success) return invalidArgs('delete_notes', parsed.error);
+          return ok(await deleteNotes(parsed.data.fileName));
         }
         case 'readSkill': {
           const parsed = ReadSkillSchema.safeParse(args);

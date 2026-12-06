@@ -22,6 +22,7 @@ export const TOOL_NAMES = [
   'list_notes',
   'read_notes',
   'edit_notes',
+  'delete_notes',
   'readSkill',
   'addSkill',
   'web_search',
