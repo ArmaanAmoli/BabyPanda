@@ -166,6 +166,7 @@ function truncateToCaps(stdout: string): string {
 }
 
 export function grep(searchPath: string, pattern: string, flag?: string): Promise<GrepOutput> {
+  const path = resolve(searchPath);
   return new Promise((resolve, reject) => {
     const output: GrepOutput = {
       stdout: '',
@@ -184,7 +185,7 @@ export function grep(searchPath: string, pattern: string, flag?: string): Promis
       '-H',
       '-I',
       ...normalizeGrepFlag(flag),
-      ...excludedDirArgs(searchPath),
+      ...excludedDirArgs(path),
       '-e',
       pattern,
       '--',
