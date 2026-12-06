@@ -18,11 +18,12 @@ interface EditArgs {
 
 export async function read(args: ReadArgs) {
   try {
+    const path = resolve(args.path);
     if (!args.limit || !args.offset) {
-      const data = await fs.promises.readFile(args.path, { encoding: 'utf8' });
+      const data = await fs.promises.readFile(path, { encoding: 'utf8' });
       return data;
     }
-    const fileStream = fs.createReadStream(args.path);
+    const fileStream = fs.createReadStream(path);
     const rl = readline.createInterface({
       input: fileStream,
       crlfDelay: Infinity,
@@ -54,7 +55,8 @@ export async function edit(args: EditArgs) {
     if (args.old_str.length === 0) {
       return true;
     }
-    const raw = await fs.promises.readFile(args.path, { encoding: 'utf8' });
+    const path = resolve(args.path);
+    const raw = await fs.promises.readFile(path, { encoding: 'utf8' });
     const usesCRLF = raw.includes('\r\n');
     const data = usesCRLF ? raw.replace(/\r\n/g, '\n') : raw;
     const oldStr = args.old_str.replace(/\r\n/g, '\n');
@@ -69,14 +71,14 @@ export async function edit(args: EditArgs) {
     }
     if (count > 1) {
       throw new Error(
-        `old_str matched ${count} times in ${args.path} at lines ${lines}.
+        `old_str matched ${count} times in ${path} at lines ${lines}.
 Include more surrounding context (e.g. the enclosing function 
 name or a nearby comment) to uniquely identify the location you mean.`,
       );
     } else if (count === 1) {
       let newData = data.replace(oldStr, newStr);
       newData = usesCRLF ? newData.replace(/\n/g, '\r\n') : newData;
-      await fs.promises.writeFile(args.path, newData);
+      await fs.promises.writeFile(path, newData);
       return true;
     }
     throw new Error(`string not found`);
@@ -99,7 +101,7 @@ export async function write(path: string, content: string) {
 
 export async function mkdir(path: string) {
   try {
-    await fs.promises.mkdir(path);
+    await fs.promises.mkdir(resolve(path) , {recursive:true});
     return true;
   } catch (err) {
     throw new Error(`An error occured while making directory: ${err}`, { cause: err });
@@ -246,11 +248,11 @@ export function grep(searchPath: string, pattern: string, flag?: string): Promis
 
 export async function list(path: string) {
   try {
-    const result: string[] = await fs.promises.readdir(path);
+    const result: string[] = await fs.promises.readdir(resolve(path));
     return result;
   } catch (e) {
     throw new Error(
-      `/packages/agent/tools/filesystem.ts:134:142 Error occured in list tool ${e}`,
+      `Error occured in list tool ${e instanceof Error ? e.message : String(e)}`,
       { cause: e },
     );
   }
@@ -287,7 +289,7 @@ interface RmOptions {
 
 export async function del(path: string, options?: RmOptions) {
   try {
-    await fs.promises.rm(path, options);
+    await fs.promises.rm(resolve(path), options);
     return true;
   } catch (e) {
     throw new Error(
