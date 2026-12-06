@@ -168,20 +168,39 @@ export const baseTools: ModelTool[] = [
     function: {
       name: 'grep',
       description:
-        'Search content across files. Recursively searches directories (skipping node_modules, .git, dist, build, coverage, .next, .cache) and returns path:line:match lines.',
+        'Search file contents using ripgrep and return path:line:match lines. Recursively searches directories; .git is always skipped and .gitignore/.ignore files are respected inside git repositories (like rg itself). If the output exceeds 50 KB it is capped and the full output is written to a temp file whose path is included in the reply, which you can inspect with the read or grep tools.',
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Directory or file to search.' },
-          pattern: { type: 'string', description: 'Regular expression to search for.' },
-          flag: {
+          pattern: {
             type: 'string',
-            enum: ['i', 'w', 'v', 'F'],
+            minLength: 1,
+            description: 'Regular expression or literal text to match in file contents.',
+          },
+          path: {
+            type: 'string',
+            description: 'File or directory to search. Defaults to the current working directory.',
+          },
+          include: {
+            type: 'string',
+            description: 'Glob pattern to filter files (for example, "*.js" or "*.{ts,tsx}")',
+          },
+          literal: {
+            type: 'boolean',
             description:
-              'Optional search flags: i=ignore case, w=whole words only, v=select non-matching lines, F=literal string. Recursive search and line numbers are always on.',
+              'Treat `pattern` as exact text instead of a regular expression (default: false).',
+          },
+          caseSensitive: {
+            type: 'boolean',
+            description: 'Use case-sensitive matching (default: true).',
+          },
+          limit: {
+            type: 'integer',
+            minimum: 1,
+            description: 'Maximum number of matching lines to return (default: 100).',
           },
         },
-        required: ['path', 'pattern'],
+        required: ['pattern'],
         additionalProperties: false,
       },
     },
