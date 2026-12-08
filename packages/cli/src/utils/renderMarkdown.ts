@@ -54,13 +54,20 @@ function getRenderer(width: number): Marked {
 
 export function renderMarkdownToAnsi(markdown: string, width: number): string {
 	const safeWidth = Math.max(1, Math.floor(width));
+	let rendered: string;
 	try {
-		return getRenderer(safeWidth).parse(markdown, {async: false});
+		rendered = getRenderer(safeWidth).parse(markdown, {async: false});
 	} catch {
 		// A malformed document must never crash the Ink render loop; fall
 		// back to the raw source text.
-		return markdown;
+		rendered = markdown;
 	}
+
+	// marked-terminal terminates every document with a blank line. The chat
+	// renderer treats those trailing newlines as extra rows, so every message
+	// (including a submitted user prompt) would otherwise end with a blank
+	// line inside its box.
+	return rendered.replace(/\n+$/, '');
 }
 
 // Backslash-escape every ASCII punctuation character so markdown reads the
