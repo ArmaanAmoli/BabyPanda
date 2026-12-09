@@ -64,6 +64,13 @@ describe('renderMarkdownToAnsi', () => {
 			expect(line.length).toBeLessThanOrEqual(24);
 		}
 	});
+
+	test('does not add trailing blank lines', () => {
+		expect(stripAnsi(renderMarkdownToAnsi('hello', 60))).toBe('hello');
+		expect(stripAnsi(renderMarkdownToAnsi('hello\n\nworld', 60))).toBe(
+			'hello\n\nworld',
+		);
+	});
 });
 
 describe('renderInlineMarkdown', () => {
@@ -93,6 +100,20 @@ describe('renderInlineMarkdown', () => {
 });
 
 describe('breakMessageIntoLines with rendered markdown', () => {
+	test('a user message has no trailing blank row', () => {
+		const lines = breakMessageIntoLines(
+			{
+				role: Role.user,
+				content: 'continue',
+				createdAt: null,
+			},
+			80,
+		);
+
+		expect(lines).toHaveLength(1);
+		expect(stripAnsi(lines[0]!.content)).toBe('continue');
+	});
+
 	test('produces lines that fit the width and preserves heading styling', () => {
 		const message = {
 			role: Role.assistant,
