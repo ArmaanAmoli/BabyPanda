@@ -14,6 +14,7 @@ import {
 	ServerStreamChunkSchema,
 	SkillEventPayloadSchema,
 	CompactionEventPayloadSchema,
+	SubAgentEventSchema,
 	WsToolCallRequestSchema,
 	WsToolResultEventSchema,
 } from '@baby-panda/types';
@@ -31,6 +32,7 @@ import {
 } from '../utils/toolCallHistory';
 import {z} from 'zod';
 import {useSettings} from '../hooks/useSettings';
+import {useSubAgents} from './SubAgents';
 import {getServerPort} from '@baby-panda/server';
 
 export const SocketContext = createContext<WebSocket | null>(null);
@@ -46,6 +48,7 @@ export function SocketProvider({children}: ReactChildPropInterface) {
 	const setting = useSettings();
 	const permissions = usePendingPermissionMessages();
 	const {clearToolCalls} = useToolCalls();
+	const {ingest: ingestSubAgentEvent} = useSubAgents();
 	useEffect(() => {
 		let isMounted = true;
 		const url = new URL(`ws://localhost:${getServerPort()}/ws`);
@@ -198,6 +201,25 @@ export function SocketProvider({children}: ReactChildPropInterface) {
 									sessionId,
 									`invalid tool_result payload: ${JSON.stringify(payload)}`,
 									parsedResult.error,
+								);
+							}
+							break;
+						}
+						case WsEventTypes.subagent: {
+							// A subagent's private transcript, streamed by the
+							// parent agent. It is kept apart from the session
+							// history: the parent only stores the aggregate
+							// result, so this is the only record of the run.
+							const parsedSubAgent = SubAgentEventSchema.safeParse(payload);
+							if (parsedSubAgent.success) {
+								ingestSubAgentEvent(parsedSubAgent.data);
+							} else {
+								await logError(
+									LogType.cli,
+									projectName,
+									sessionId,
+									`invalid subagent payload: ${JSON.stringify(payload)}`,
+									parsedSubAgent.error,
 								);
 							}
 							break;
