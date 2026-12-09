@@ -16,6 +16,77 @@ export type ToolName = z.infer<typeof ToolNameSchema>;
 /** A persisted/displayed call may predate the known-tool list. */
 export type ToolCallName = ToolName | 'unknown';
 
+/**
+ * Where an MCP server is configured: `global` (`~/.babypanda/mcp.json`,
+ * every project) or `local` (`<cwd>/.babypanda/mcp.json`, this project).
+ */
+export const McpScopeSchema = z.enum(['global', 'local']);
+export type McpScope = z.infer<typeof McpScopeSchema>;
+
+/**
+ * Server names become part of the model-facing tool name
+ * (`mcp__<server>__<tool>`), so they are restricted to characters that are
+ * safe inside a tool name.
+ */
+export const McpServerNameSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/, 'letters, digits, hyphens and underscores only');
+
+/** A stdio MCP server: a command the agent spawns. */
+export const StdioServerConfigSchema = z.object({
+  transport: z.literal('stdio'),
+  command: z.string().min(1),
+  args: z.array(z.string()),
+  env: z.record(z.string(), z.string()),
+});
+
+/** A remote MCP server: a streamable-HTTP endpoint with static headers. */
+export const RemoteServerConfigSchema = z.object({
+  transport: z.literal('remote'),
+  url: z.url(),
+  headers: z.record(z.string(), z.string()),
+});
+
+export const McpServerConfigSchema = z.discriminatedUnion('transport', [
+  StdioServerConfigSchema,
+  RemoteServerConfigSchema,
+]);
+
+export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
+
+/**
+ * One MCP server a session has connected, as persisted on the session row.
+ * Restored (and re-connected) when the session is opened again.
+ */
+export const McpConnectionSchema = z.object({
+  name: z.string().min(1),
+  scope: McpScopeSchema,
+});
+
+export type McpConnection = z.infer<typeof McpConnectionSchema>;
+
+/** Prefix of every model-facing tool name that belongs to an MCP server. */
+export const MCP_TOOL_PREFIX = 'mcp__';
+
+/** Builds the model-facing tool name for one tool of one MCP server. */
+export function mcpToolName(server: string, tool: string): string {
+  return `${MCP_TOOL_PREFIX}${server}__${tool}`;
+}
+
+/**
+ * Splits a model-facing tool name back into its server and tool parts.
+ * Returns null when the name is not an MCP tool name.
+ */
+export function parseMcpToolName(name: string): { server: string; tool: string } | null {
+  if (!name.startsWith(MCP_TOOL_PREFIX)) return null;
+  const rest = name.slice(MCP_TOOL_PREFIX.length);
+  const separator = rest.indexOf('__');
+  if (separator <= 0 || separator === rest.length - 2) return null;
+  return { server: rest.slice(0, separator), tool: rest.slice(separator + 2) };
+}
+
 export enum OpenAiRoles {
   system = 'system',
   user = 'user',
@@ -215,6 +286,7 @@ export const WsEventTypeSchema = z.enum([
   'skill',
   'compaction',
   'subagent',
+  'mcp',
 ]);
 
 export const WsEventTypes = WsEventTypeSchema.enum;
@@ -325,7 +397,44 @@ export const WsEventMessageSchema = z.discriminatedUnion('eventType', [
     name: z.string().min(1),
     args: z.string().optional(),
   }),
+  // CLI -> server MCP actions. `connect`/`disconnect` need only `name`;
+  // `add` also carries the scope, the parsed server config and `force`;
+  // `remove` carries the optional scope (absent = every scope).
+  BaseSchema.extend({
+    eventType: z.literal(WsEventTypeSchema.enum.mcp),
+    action: z.enum(['connect', 'disconnect', 'add', 'remove']),
+    name: z.string().min(1),
+    scope: McpScopeSchema.optional(),
+    config: McpServerConfigSchema.optional(),
+    force: z.boolean().optional(),
+  }),
 ]);
+
+/**
+ * Server -> CLI MCP status push: the full state of every configured server,
+ * so the `/mcp` menu can render without a second round trip.
+ */
+export const McpServerStatusSchema = z.object({
+  name: z.string(),
+  scope: McpScopeSchema,
+  status: z.enum(['connected', 'disconnected', 'failed', 'not-configured']),
+  /** Absent for a persisted server that is no longer configured. */
+  transport: z.enum(['stdio', 'remote']).optional(),
+  /** Present for a connected server: how many tools it advertises. */
+  toolCount: z.number().int().nonnegative().optional(),
+  /** Present for a connected server: the discovered tool names. */
+  tools: z.array(z.string()).optional(),
+  /** Present for a failed server: why the connection failed. */
+  error: z.string().optional(),
+});
+
+export type McpServerStatus = z.infer<typeof McpServerStatusSchema>;
+
+export const McpStatusPayloadSchema = z.object({
+  servers: z.array(McpServerStatusSchema),
+});
+
+export type McpStatusPayload = z.infer<typeof McpStatusPayloadSchema>;
 
 export type WsEventMessage = z.infer<typeof WsEventMessageSchema>;
 
