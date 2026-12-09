@@ -4,34 +4,14 @@ import { ToolError } from './error';
 const BaseSchema = z.object({});
 
 /**
- * Names of the tools the agent can execute. Keeping this as a literal union
- * lets TypeScript suggest valid names when a tool is configured or compared.
+ * Names of the tools the agent can execute.
+ *
+ * External MCP servers contribute their own tools under
+ * `mcp__<server>__<tool>` names, so the set of valid names is open: any
+ * string parses, and an unknown name is answered by the tool executor's
+ * default case (an "Unknown tool" result) rather than a schema rejection.
  */
-export const TOOL_NAMES = [
-  'shell',
-  'read',
-  'grep',
-  'edit',
-  'glob',
-  'delete',
-  'list',
-  'write',
-  'mkdir',
-  'add_content_to_memory',
-  'write_notes',
-  'list_notes',
-  'read_notes',
-  'edit_notes',
-  'delete_notes',
-  'readSkill',
-  'addSkill',
-  'web_search',
-  'get_web_page',
-  'sub_agent',
-  'view_image',
-] as const;
-
-export const ToolNameSchema = z.enum(TOOL_NAMES);
+export const ToolNameSchema = z.string();
 export type ToolName = z.infer<typeof ToolNameSchema>;
 /** A persisted/displayed call may predate the known-tool list. */
 export type ToolCallName = ToolName | 'unknown';

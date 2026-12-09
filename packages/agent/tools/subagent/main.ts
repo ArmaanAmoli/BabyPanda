@@ -1,12 +1,6 @@
-import {
-  ReasoningEffort,
-  Role,
-  TOOL_NAMES,
-  type SubAgentPurpose,
-  type ToolName,
-} from '@baby-panda/types';
+import { ReasoningEffort, Role, type SubAgentPurpose } from '@baby-panda/types';
 import { BabyPandaAgent } from '../../agent';
-import { buildTools } from '../../config/tools';
+import { buildTools, BASE_TOOL_NAMES } from '../../config/tools';
 import exploreInstructions from '../../memory/BabyPanda/ExploreSubAgent.md' with { type: 'text' };
 import planInstructions from '../../memory/BabyPanda/PlanSubAgent.md' with { type: 'text' };
 
@@ -30,7 +24,7 @@ const PURPOSE_INSTRUCTIONS: Record<SubAgentPurpose, string> = {
     'You are a General subagent. Complete the scoped task using the tools available to you, verify the result, and report a clear summary of what you did and found.',
 };
 
-const READ_ONLY_TOOLS = new Set<ToolName>([
+const READ_ONLY_TOOLS = new Set<string>([
   'read',
   'grep',
   'glob',
@@ -55,7 +49,7 @@ Design Decisions
 export class BabyPandaSubAgent extends BabyPandaAgent {
   readonly parent: BabyPandaAgent;
   private readonly purpose: SubAgentPurpose;
-  private readonly allowedToolNames: ReadonlySet<ToolName>;
+  private readonly allowedToolNames: ReadonlySet<string>;
 
   constructor({ parent, purpose, sessionId }: SubAgentArgs) {
     super({ url: parent.client.url, apikey: parent.client.apikey }, sessionId);
@@ -71,7 +65,7 @@ export class BabyPandaSubAgent extends BabyPandaAgent {
     }
     this.allowedToolNames =
       purpose === 'General'
-        ? new Set<ToolName>(TOOL_NAMES.filter((name) => name !== 'sub_agent'))
+        ? new Set<string>(BASE_TOOL_NAMES.filter((name) => name !== 'sub_agent'))
         : READ_ONLY_TOOLS;
     this.requestTools = buildTools(false, this.modelSupportsImages()).filter((tool) =>
       this.allowedToolNames.has(tool.function.name),

@@ -2,7 +2,7 @@ import app, {getServerPort} from '@baby-panda/server';
 // import type {APIProvider, Session} from '../types';
 import {ContentType, LogType, Role} from '@baby-panda/types';
 import type {ApiKeyType} from '@baby-panda/types';
-import {EXA_ENDPOINT, EXA_PROVIDER, ToolNameSchema} from '@baby-panda/types';
+import {EXA_ENDPOINT, EXA_PROVIDER} from '@baby-panda/types';
 import type {ReasoningEffort} from '@baby-panda/types';
 import type {ChatMessage, ToolCallBatch, ToolCallEntry} from '../types';
 import {encodeToolCallBatch} from '../types';
@@ -357,10 +357,16 @@ export function buildChatMessages(messagesList: unknown[]): ChatMessage[] {
 					calls: toolCalls.map((rawCall, callIndex) => {
 						const call = (rawCall ?? {}) as Record<string, unknown>;
 						const fn = (call.function ?? {}) as Record<string, unknown>;
-						const parsedName = ToolNameSchema.safeParse(fn.name);
+						// Tool names are open strings (external MCP tools
+						// included), so only a missing/non-string name renders
+						// as "unknown".
+						const name =
+							typeof fn.name === 'string' && fn.name.length > 0
+								? fn.name
+								: 'unknown';
 						return {
 							id: typeof call.id === 'string' ? call.id : `call-${callIndex}`,
-							name: parsedName.success ? parsedName.data : 'unknown',
+							name,
 							arguments: parseToolCallArguments(fn.arguments),
 							status: 'running' as const,
 						};

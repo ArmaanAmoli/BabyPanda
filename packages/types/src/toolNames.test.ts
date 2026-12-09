@@ -1,14 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import { TOOL_NAMES, ToolNameSchema } from './index';
+import { ToolNameSchema } from './index';
 
-describe('tool names', () => {
-  test('every advertised tool name parses', () => {
-    for (const name of TOOL_NAMES) {
+describe('ToolNameSchema', () => {
+  test('accepts any non-empty tool name, builtin or external', () => {
+    for (const name of ['shell', 'read', 'mcp__playwright__browser_click', 'some_future_tool']) {
       expect(ToolNameSchema.parse(name)).toBe(name);
     }
   });
 
-  test('an unknown tool name is rejected', () => {
-    expect(ToolNameSchema.safeParse('not_a_tool').success).toBe(false);
+  test('rejects non-strings', () => {
+    expect(ToolNameSchema.safeParse(42).success).toBe(false);
+    expect(ToolNameSchema.safeParse(undefined).success).toBe(false);
   });
 });
