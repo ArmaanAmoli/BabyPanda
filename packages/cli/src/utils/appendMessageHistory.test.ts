@@ -1,7 +1,7 @@
 import {describe, expect, test} from 'bun:test';
-import {ContentType} from '@baby-panda/types';
+import {ContentType, Role} from '@baby-panda/types';
 import type {ChatMessage, MessagesContext} from '../types';
-import {appendMessageHistory} from './appendMessageHistory';
+import {appendMessageHistory, appendStreamChunk} from './appendMessageHistory';
 
 /** A MessagesContext backed by a plain array, no React needed. */
 function makeContext(): {
@@ -66,5 +66,44 @@ describe('appendMessageHistory', () => {
 		expect(history()).toHaveLength(2);
 		expect(history()[0]?.role).toBe(ContentType.error);
 		expect(history()[1]?.role).toBe(ContentType.content);
+	});
+});
+
+describe('appendStreamChunk', () => {
+	test('appends to an empty history as its own message', () => {
+		const messages = appendStreamChunk([], Role.user, 'hello');
+		expect(messages).toHaveLength(1);
+		expect(messages[0]).toMatchObject({role: Role.user, content: 'hello'});
+	});
+
+	test('merges into the trailing message of the same role', () => {
+		const first = appendStreamChunk([], ContentType.content, 'he');
+		const second = appendStreamChunk(first, ContentType.content, 'llo');
+		expect(second).toHaveLength(1);
+		expect(second[0]?.content).toBe('hello');
+	});
+
+	test('a different role starts a new message', () => {
+		const first = appendStreamChunk([], ContentType.content, 'answer');
+		const second = appendStreamChunk(
+			first,
+			ContentType.reasoning_content,
+			'thought',
+		);
+		expect(second).toHaveLength(2);
+		expect(second[1]).toMatchObject({
+			role: ContentType.reasoning_content,
+			content: 'thought',
+		});
+	});
+
+	test('never mutates the history it was given', () => {
+		const original: ChatMessage[] = [
+			{role: ContentType.content, content: 'a', createdAt: 1},
+		];
+		const next = appendStreamChunk(original, ContentType.content, 'b');
+		expect(original[0]?.content).toBe('a');
+		expect(next[0]?.content).toBe('ab');
+		expect(next[0]).not.toBe(original[0]);
 	});
 });
