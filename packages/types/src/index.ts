@@ -459,6 +459,11 @@ export const SubAgentPurposeSchema = z.enum(subAgentPurposes);
 export type SubAgentPurpose = z.infer<typeof SubAgentPurposeSchema>;
 
 export const SubAgentSchema = z.object({
+  /**
+   * Short human-readable label for the run, chosen by the model. Shown in
+   * the prompt box view selector and the subagent view header.
+   */
+  name: z.string().trim().min(1).max(48),
   prompt: z.string(),
   purpose: SubAgentPurposeSchema,
 });
@@ -470,6 +475,7 @@ export type SubAgent = z.infer<typeof SubAgentSchema>;
  * work the subagent performed before it produced its final answer.
  */
 export const SubAgentResultSchema = z.object({
+  name: z.string(),
   purpose: SubAgentPurposeSchema,
   prompt: z.string(),
   model: z.string(),

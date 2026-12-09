@@ -463,6 +463,11 @@ export const baseTools: ModelTool[] = [
       parameters: {
         type: 'object',
         properties: {
+          name: {
+            type: 'string',
+            description:
+              'Short name for this subagent (a few words, e.g. "auth-map" or "db-review"). Shown to the user while the subagent runs and used to identify it in the interface.',
+          },
           prompt: {
             type: 'string',
             description:
@@ -475,7 +480,7 @@ export const baseTools: ModelTool[] = [
               'The subagent specialization. Explore investigates and reports findings without modifying files; Plan develops a practical implementation plan; General handles broader tasks that may require the full toolset.',
           },
         },
-        required: ['prompt', 'purpose'],
+        required: ['name', 'prompt', 'purpose'],
         additionalProperties: false,
       },
     },
