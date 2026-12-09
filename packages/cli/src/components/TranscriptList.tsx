@@ -18,6 +18,7 @@ import {buildToolCallLayout} from '../utils/toolCallLayout';
 import {ToolCallMessage} from './ToolCallMessage';
 import {ReasoningMessage} from './ReasoningMessage';
 import {ASSISTANT_GLYPH, ERROR_TEXT, TEXT_WHITE} from '../theme';
+import {getFocusedMessageBackground} from '../utils/terminalTheme';
 
 /** Glyph width plus the space after it: continuation lines align under text. */
 const GLYPH_INDENT = 2;
@@ -104,7 +105,11 @@ export function TranscriptList({
 	focusMessageIndex = null,
 	keyPrefix = '',
 }: TranscriptListProps) {
-	const {columns} = useTerminal();
+	const {
+		columns,
+		backgroundColor: terminalBackgroundColor,
+		foregroundColor: terminalForegroundColor,
+	} = useTerminal();
 	const {
 		isGroupExpanded,
 		toggleGroup,
@@ -117,6 +122,17 @@ export function TranscriptList({
 	const {isReasoningExpanded, toggleReasoning} = useReasoningUi();
 
 	const chatWidth = Math.max(10, columns - 2 * PADDING_APP);
+	// The focused message's fill is derived from the terminal's own colors, so
+	// it stays visible on any theme (and disappears when the terminal reports
+	// no colors at all).
+	const focusedMessageBackground = useMemo(
+		() =>
+			getFocusedMessageBackground(
+				terminalBackgroundColor,
+				terminalForegroundColor,
+			),
+		[terminalBackgroundColor, terminalForegroundColor],
+	);
 
 	// One item per box: the banner, then the transcript boxes in display
 	// order. Each item renders exactly one block plus one trailing blank row,
@@ -284,6 +300,14 @@ export function TranscriptList({
 								: `text-${item.messageIndices[0] ?? index}`
 				}
 				renderItem={({item, startRow, clipTop, visibleRows}) => {
+					const itemFocused =
+						focusMessageIndex !== null &&
+						item.kind !== 'banner' &&
+						item.messageIndices.includes(focusMessageIndex);
+					const backgroundColor = itemFocused
+						? focusedMessageBackground
+						: undefined;
+
 					if (item.kind === 'banner') {
 						return (
 							<>
@@ -307,6 +331,7 @@ export function TranscriptList({
 									clipTop={clipTop}
 									visibleRows={visibleRows}
 									width={chatWidth}
+									backgroundColor={backgroundColor}
 								/>
 								<Box height={1} flexShrink={0} />
 							</>
@@ -333,6 +358,7 @@ export function TranscriptList({
 										visibleRows={visibleRows}
 										chatHeight={height}
 										width={chatWidth}
+										backgroundColor={backgroundColor}
 									/>
 								)}
 								<Box height={1} flexShrink={0} />
@@ -347,6 +373,7 @@ export function TranscriptList({
 								lines={item.lines}
 								user={item.kind === 'text' && item.user}
 								width={chatWidth}
+								backgroundColor={backgroundColor}
 							/>
 						);
 					}
@@ -368,14 +395,21 @@ function GlyphBlock({
 	lines,
 	user,
 	width,
+	backgroundColor,
 }: {
 	role: Role | ContentType;
 	lines: MessageLine[];
 	user: boolean;
 	width: number;
+	backgroundColor?: string;
 }) {
 	const rule = (
-		<Box width="100%" height={1} flexShrink={0}>
+		<Box
+			width="100%"
+			height={1}
+			flexShrink={0}
+			backgroundColor={backgroundColor}
+		>
 			<Text dimColor>{'┈'.repeat(Math.max(1, width - 1))}</Text>
 		</Box>
 	);
@@ -392,6 +426,7 @@ function GlyphBlock({
 					height={1}
 					flexShrink={0}
 					flexDirection="row"
+					backgroundColor={backgroundColor}
 				>
 					{/* The glyph marks the first row only; wrapped lines
 					    indent to align under the text. */}

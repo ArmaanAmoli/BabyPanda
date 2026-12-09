@@ -44,6 +44,8 @@ export interface ToolCallMessageProps {
 	visibleRows: number;
 	chatHeight: number;
 	width: number;
+	/** Subtle fill used when this tool-call block is focused by keyboard navigation. */
+	backgroundColor?: string;
 }
 
 /**
@@ -68,6 +70,7 @@ export function ToolCallMessage({
 	visibleRows,
 	chatHeight,
 	width,
+	backgroundColor,
 }: ToolCallMessageProps) {
 	const layout = useMemo(
 		() =>
@@ -276,6 +279,7 @@ export function ToolCallMessage({
 			flexShrink={0}
 			flexDirection="column"
 			width={width}
+			backgroundColor={backgroundColor}
 		>
 			<Box flexShrink={0} flexDirection="column">
 				{/* Render only the visible window. Nested overflow clips do not
