@@ -28,6 +28,11 @@ export const Session = sqliteTable(
     provider: text('provider'),
     model: text('model'),
     reasoningEffort: text('reasoning_effort').$type<ReasoningEffort>(),
+    // MCP servers this session has connected, as a JSON array of
+    // {name, scope}. Nullable because sessions created before the column
+    // existed have no stored connections; the agent then starts with none.
+    // Stored as JSON text and parsed by the agent, like message content.
+    mcpServers: text('mcp_servers'),
   },
   (table) => [
     // A label only has to be unique inside one folder: two projects may both

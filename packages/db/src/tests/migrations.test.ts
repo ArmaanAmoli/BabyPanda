@@ -126,6 +126,36 @@ describe('embedded migrations', () => {
     });
   });
 
+  test('session MCP connections are stored and restored across processes', () => {
+    const { home, dispose } = temporaryHome();
+    temporaryHomes.push({ home, dispose });
+
+    const sessionId = runInFreshProcess(
+      home,
+      `
+        await database.runMigrations();
+        const id = await database.createSession();
+        await database.updateSession(id, {
+          mcpServers: JSON.stringify([{ name: 'playwright', scope: 'global' }]),
+        });
+        console.log(JSON.stringify(id));
+        database.closeDatabase();
+      `,
+    ) as string;
+
+    const restored = runInFreshProcess(
+      home,
+      `
+        await database.runMigrations();
+        const [session] = await database.getSession(${JSON.stringify(sessionId)});
+        console.log(JSON.stringify({ mcpServers: session.mcpServers }));
+        database.closeDatabase();
+      `,
+    ) as { mcpServers: string | null };
+
+    expect(JSON.parse(restored.mcpServers!)).toEqual([{ name: 'playwright', scope: 'global' }]);
+  });
+
   test('sessions created before the model settings columns exist read back as null', () => {
     const { home, dispose } = temporaryHome();
     temporaryHomes.push({ home, dispose });

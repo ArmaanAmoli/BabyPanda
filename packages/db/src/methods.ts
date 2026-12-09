@@ -238,6 +238,7 @@ export async function updateSession(
     provider?: string;
     model?: string;
     reasoningEffort?: ReasoningEffort;
+    mcpServers?: string;
   },
 ) {
   await db.update(Session).set(updatedValue).where(eq(Session.id, sessionId));
