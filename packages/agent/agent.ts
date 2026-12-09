@@ -1,4 +1,5 @@
 import { BabyPandaClient } from './client';
+import { z } from 'zod';
 import babyPandaInstructions from './memory/BabyPanda/BabyPanda.md' with { type: 'text' };
 import type {
   UserPermission,
@@ -51,6 +52,22 @@ import { AgentToolCallSchema, type AgentToolCall } from './config/tools';
 import { baseTools, buildTools, type ModelTool } from './config/tools';
 import { getAgentInstructions } from './memory/services/fetchAgentInstructions';
 import { ToolExecutor, errorToString, type ToolResultPayload } from './tools/executor';
+import { McpConnectionManager, type McpToolCallResult } from './mcp/connectionManager';
+import {
+  loadMcpServers,
+  getMcpServer,
+  addMcpServer,
+  removeMcpServer,
+  type AddMcpServerInput,
+  type ConfiguredMcpServer,
+} from '@baby-panda/utils';
+import {
+  MCP_TOOL_PREFIX,
+  McpConnectionSchema,
+  type McpConnection,
+  type McpScope,
+  type McpServerStatus,
+} from '@baby-panda/types';
 
 const MAX_REQUEST_RETRY = 3;
 const cwd = process.cwd();
@@ -122,6 +139,14 @@ export class BabyPandaAgent extends EventEmitter {
    */
   protected requestTools: ModelTool[] = baseTools;
   private webToolsConfigured = false;
+  /**
+   * External MCP support. Connections are created only on an explicit user
+   * action (via `/mcp`); the set of connected servers is persisted on the
+   * session row and restored on the next open.
+   */
+  private readonly mcp = new McpConnectionManager();
+  private mcpConfig: ConfiguredMcpServer[] = [];
+  private mcpConnections: McpConnection[] = [];
 
   constructor({ url, apikey }: UrlApi, sessionId: string) {
     super();
@@ -166,7 +191,169 @@ export class BabyPandaAgent extends EventEmitter {
     // context is built, so a resumed session continues with the model and
     // reasoning effort the user last used instead of the defaults.
     await this.restoreModelSettings();
+    // Reconnect the MCP servers this session had connected when it was last
+    // closed, so a resumed session keeps its external tools.
+    await this.restoreMcpConnections();
     this.messages = await this.createContext();
+  }
+
+  /**
+   * Reads the persisted connected set, drops entries whose server is no
+   * longer configured (pruning them from the session row too), and connects
+   * the rest. A server that fails to connect is remembered as failed and
+   * simply contributes no tools.
+   */
+  private async restoreMcpConnections() {
+    const [session] = await getSession(this.sessionId);
+    const stored = this.parseStoredMcpConnections(session?.mcpServers);
+    const configured = await loadMcpServers();
+    this.mcpConfig = configured;
+    const configuredNames = new Set(configured.map((server) => server.name));
+    const restorable = stored.filter((connection) => configuredNames.has(connection.name));
+    this.mcpConnections = restorable;
+    if (restorable.length !== stored.length) {
+      await this.persistMcpConnections();
+    }
+    for (const connection of restorable) {
+      const server = configured.find((item) => item.name === connection.name);
+      if (!server) continue;
+      await this.mcp.connect(server.name, server.config);
+    }
+  }
+
+  private parseStoredMcpConnections(raw: string | null | undefined): McpConnection[] {
+    if (raw == null) return [];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+    const validated = z.array(McpConnectionSchema).safeParse(parsed);
+    return validated.success ? validated.data : [];
+  }
+
+  private async persistMcpConnections() {
+    await updateSession(this.sessionId, {
+      mcpServers: JSON.stringify(this.mcpConnections),
+    });
+  }
+
+  /**
+   * Re-reads the merged MCP configuration and reconciles the live state:
+   * servers removed from the config are disconnected, servers whose entry
+   * was edited are disconnected (the user reconnects to pick up the change),
+   * and persisted connections to servers that no longer exist are pruned
+   * from the session row.
+   */
+  private async syncMcpConfig(): Promise<void> {
+    const configured = await loadMcpServers();
+    this.mcpConfig = configured;
+    const byName = new Map(configured.map((server) => [server.name, server]));
+
+    for (const name of [...this.mcp.getConnectedNames()]) {
+      const server = byName.get(name);
+      if (server === undefined) {
+        await this.mcp.disconnect(name);
+        continue;
+      }
+      const connectedConfig = this.mcp.getConnectedConfig(name);
+      if (
+        connectedConfig !== undefined &&
+        JSON.stringify(connectedConfig) !== JSON.stringify(server.config)
+      ) {
+        await this.mcp.disconnect(name);
+      }
+    }
+
+    const kept = this.mcpConnections.filter((connection) => byName.has(connection.name));
+    if (kept.length !== this.mcpConnections.length) {
+      this.mcpConnections = kept;
+      await this.persistMcpConnections();
+    }
+  }
+
+  /**
+   * Refreshes the advertised tool list for this turn: the base list (with the
+   * web/image gating the caller already applied) plus the tools of every
+   * connected MCP server as `mcp__<server>__<tool>` entries.
+   */
+  private async refreshMcpTools(): Promise<void> {
+    await this.syncMcpConfig();
+    const withoutMcp = this.requestTools.filter(
+      (tool) => !tool.function.name.startsWith(MCP_TOOL_PREFIX),
+    );
+    this.requestTools = [...withoutMcp, ...this.mcp.buildModelTools()];
+  }
+
+  /** Connects a configured server and persists it on the session row. */
+  async connectMcpServer(name: string): Promise<void> {
+    const server = this.mcpConfig.find((item) => item.name === name) ?? (await getMcpServer(name));
+    if (!server) {
+      throw new Error(`MCP server "${name}" is not configured`);
+    }
+    const connection = await this.mcp.connect(name, server.config);
+    if (connection.status === 'connected') {
+      this.mcpConnections = [
+        ...this.mcpConnections.filter((item) => item.name !== name),
+        { name, scope: server.scope },
+      ];
+      await this.persistMcpConnections();
+    }
+    this.emitMcpStatus();
+  }
+
+  /** Disconnects a server and drops it from the session row. */
+  async disconnectMcpServer(name: string): Promise<void> {
+    await this.mcp.disconnect(name);
+    this.mcpConnections = this.mcpConnections.filter((item) => item.name !== name);
+    await this.persistMcpConnections();
+    this.emitMcpStatus();
+  }
+
+  /** Writes a server into the config, then reconciles the live state. */
+  async addMcpServerConfig(input: AddMcpServerInput): Promise<void> {
+    await addMcpServer(input);
+    await this.syncMcpConfig();
+    this.emitMcpStatus();
+  }
+
+  /** Removes a server from the config, then reconciles the live state. */
+  async removeMcpServerConfig(name: string, scope?: McpScope): Promise<void> {
+    await removeMcpServer(name, scope);
+    await this.syncMcpConfig();
+    this.emitMcpStatus();
+  }
+
+  /**
+   * The status of every configured server plus any persisted connection whose
+   * server is no longer configured, for the `/mcp` menu.
+   */
+  getMcpStatuses(): McpServerStatus[] {
+    const statuses = this.mcp.buildStatuses(this.mcpConfig);
+    const configuredNames = new Set(this.mcpConfig.map((server) => server.name));
+    for (const connection of this.mcpConnections) {
+      if (configuredNames.has(connection.name)) continue;
+      statuses.push({
+        name: connection.name,
+        scope: connection.scope,
+        status: 'not-configured',
+      });
+    }
+    return statuses;
+  }
+
+  private emitMcpStatus() {
+    this.emit('mcp', { servers: this.getMcpStatuses() });
+  }
+
+  /** Executes one MCP tool call on behalf of the tool executor. */
+  async callMcpTool(
+    server: string,
+    tool: string,
+    args: Record<string, unknown>,
+  ): Promise<McpToolCallResult> {
+    return this.mcp.callTool(server, tool, args);
   }
   private async getNoMessages() {
     const session = await getSession(this.sessionId);
@@ -535,6 +722,10 @@ export class BabyPandaAgent extends EventEmitter {
       // system instruction that previously told the model browsing was off.
       this.webToolsConfigured = await this.refreshWebTools();
       this.syncWebToolsInstruction();
+      // External MCP tools ride on the same per-turn refresh: a config change
+      // made in another terminal, or a connect/disconnect from /mcp, applies
+      // from the next turn on.
+      await this.refreshMcpTools();
 
       // History can still carry images the active model cannot take: a session
       // resumed after a multimodal model, or a mid-session `/model` switch.
