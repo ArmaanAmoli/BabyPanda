@@ -1,6 +1,8 @@
 import React, {createContext, useMemo, useRef, useState} from 'react';
-import {useViewPortMessage} from '../hooks/useViewPortMessage';
+import {useMessageHistory} from '../hooks/useMessageHistroy';
+import {useSubAgents} from './SubAgents';
 import {getGroupForMessage, getMessageGroups} from '../utils/messageGroups';
+import {MAIN_VIEW} from '../utils/viewSelector';
 
 interface VisibleMessageContextValue {
 	focusedMessageIndex: number | null;
@@ -15,22 +17,21 @@ export function VisibleMessageProvider({
 }: {
 	children: React.ReactNode;
 }) {
-	const {viewPortMessages} = useViewPortMessage();
+	const {messageHistory} = useMessageHistory();
+	const {subagents, activeView} = useSubAgents();
 	const [focusedMessageIndex, setFocusedMessageIndex] = useState<number | null>(
 		null,
 	);
 	const focusedMessageRef = useRef<number | null>(null);
-	const messageGroups = useMemo(
-		() =>
-			getMessageGroups(
-				viewPortMessages.map(message => ({
-					role: message.role,
-					content: '',
-					createdAt: message.createdAt,
-				})),
-			),
-		[viewPortMessages],
-	);
+	// The focused message belongs to whichever transcript is on screen, so the
+	// groups the arrow keys walk are the active view's — the parent session's,
+	// or a subagent's while its view is open.
+	const activeSubAgent =
+		activeView === MAIN_VIEW
+			? undefined
+			: subagents.find(subagent => subagent.callId === activeView);
+	const source = activeSubAgent?.messages ?? messageHistory;
+	const messageGroups = useMemo(() => getMessageGroups(source), [source]);
 
 	const focusMessage = (messageIndex: number | null) => {
 		if (messageIndex === null) {

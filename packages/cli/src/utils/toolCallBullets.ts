@@ -139,17 +139,23 @@ function addSkillTarget(args: Record<string, unknown>): string {
 }
 
 /**
- * Target of a subagent bullet: its purpose followed by the prompt. The prompt
- * is the part the user needs to recognise the work being delegated.
+ * Target of a subagent bullet: its name, its purpose, then the prompt. The
+ * name is what the view selector shows, so it leads; the prompt is the part
+ * the user needs to recognise the work being delegated.
  */
 function subAgentTarget(args: Record<string, unknown>): string {
+	const name =
+		typeof args['name'] === 'string' && args['name'].trim().length > 0
+			? (args['name'] as string)
+			: 'subagent';
 	const purpose =
 		typeof args['purpose'] === 'string'
 			? (args['purpose'] as string)
 			: 'subagent';
 	const prompt =
 		typeof args['prompt'] === 'string' ? (args['prompt'] as string) : '';
-	return oneLine(prompt.length > 0 ? `${purpose} · ${prompt}` : purpose);
+	const head = purpose === name ? name : `${name} · ${purpose}`;
+	return oneLine(prompt.length > 0 ? `${head} · ${prompt}` : head);
 }
 
 /** Collapse any whitespace run (including newlines) to one line. */
