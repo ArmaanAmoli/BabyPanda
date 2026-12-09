@@ -48,6 +48,13 @@ const UNDO_LIMIT = 100;
  */
 const PASTE_COLLAPSE_ROW_THRESHOLD = 2;
 
+/**
+ * Shown in place of the placeholder while the box is disabled. The prompt
+ * belongs to the parent agent, so it has nothing to say about a subagent's
+ * transcript — and the row has to say why it went quiet.
+ */
+const DISABLED_HINT = 'viewing a subagent · switch to main to write';
+
 export interface PromptBoxArgs {
 	placeholder: string;
 	value: PromptValue;
@@ -70,6 +77,12 @@ export interface PromptBoxArgs {
 	onCycleView?: (direction: 1 | -1) => void;
 	/** Shows the offered view. */
 	onApplyView?: () => void;
+	/**
+	 * The prompt belongs to the parent agent, so it is disabled while a
+	 * subagent's transcript is on screen: no typing, no submit. The view
+	 * selector keeps working, so the box is never a dead end.
+	 */
+	disabled?: boolean;
 }
 
 interface Snapshot {
@@ -182,6 +195,7 @@ function PromptInput({
 	viewSelectorActive,
 	onCycleView,
 	onApplyView,
+	disabled,
 }: {
 	value: PromptValue;
 	placeholder: string;
@@ -196,6 +210,8 @@ function PromptInput({
 	viewSelectorActive: boolean;
 	onCycleView?: (direction: 1 | -1) => void;
 	onApplyView?: () => void;
+	/** No editing and no submit; only the view selector still answers. */
+	disabled: boolean;
 }) {
 	const text = promptText(value);
 	const wrapWidth = Math.max(1, width - SCROLLBAR_WIDTH);
@@ -535,6 +551,11 @@ function PromptInput({
 				}
 			}
 
+			// A disabled box answers to nothing else. The keys are swallowed
+			// rather than ignored: the box holds the focus, so letting them
+			// through would edit a transcript the user is not looking at.
+			if (disabled) return;
+
 			// Enter arrives as a carriage return on every terminal, but some
 			// send CRLF. A CRLF must submit rather than be inserted as literal
 			// text: a stray carriage return in the value is what originally
@@ -667,6 +688,17 @@ function PromptInput({
 		},
 		{isActive: active},
 	);
+
+	// The value is kept — it comes back when the box is enabled again — but the
+	// editor is replaced by the reason it is quiet, so a disabled box never
+	// looks like one that is merely empty.
+	if (disabled) {
+		return (
+			<Box ref={viewportRef} width={width} height={maxLines} flexShrink={0}>
+				<Text dimColor>{DISABLED_HINT}</Text>
+			</Box>
+		);
+	}
 
 	if (isEmptyPrompt(value)) {
 		return (
@@ -818,6 +850,7 @@ export default function PromptBox({
 	pendingView = MAIN_VIEW,
 	onCycleView,
 	onApplyView,
+	disabled = false,
 }: PromptBoxArgs) {
 	const terminal = useTerminal();
 	const width = getInputColumnWidth(terminal.columns);
@@ -826,10 +859,10 @@ export default function PromptBox({
 	const showViewRow = viewOptions.length > 1;
 	const inputHeight = Math.max(1, maxHeight - 2 - (showViewRow ? 1 : 0));
 	const empty = isEmptyPrompt(value);
-	// The selector owns the keys only while the editor cannot use them: an
-	// empty prompt. With text in the box the arrows move the cursor and Enter
-	// submits, exactly as they always have.
-	const selectorActive = showViewRow && empty;
+	// The selector owns the keys whenever the editor cannot use them: an empty
+	// prompt, or a disabled box — where it is the only way back to `main`, even
+	// with text still in the prompt.
+	const selectorActive = showViewRow && (empty || disabled);
 	const viewRow = showViewRow ? (
 		<Box height={1} width="100%" flexShrink={0}>
 			<Text wrap="truncate">
@@ -858,6 +891,7 @@ export default function PromptBox({
 					viewSelectorActive={selectorActive}
 					onCycleView={onCycleView}
 					onApplyView={onApplyView}
+					disabled={disabled}
 				/>
 			) : (
 				<Text dimColor>{placeholder}</Text>

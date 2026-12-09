@@ -77,6 +77,7 @@ function Harness({
 	onChange,
 	viewOptions,
 	pendingView,
+	disabled,
 }: {
 	value: ReturnType<typeof textValue>;
 	onCycleView: (direction: 1 | -1) => void;
@@ -84,6 +85,7 @@ function Harness({
 	onChange: () => void;
 	viewOptions: ViewOption[];
 	pendingView: string;
+	disabled: boolean;
 }) {
 	const context = useStdin() as unknown as {
 		internal_eventEmitter: EventEmitter;
@@ -100,6 +102,7 @@ function Harness({
 				pendingView={pendingView}
 				onCycleView={onCycleView}
 				onApplyView={onApplyView}
+				disabled={disabled}
 			/>
 		</Box>
 	);
@@ -109,10 +112,12 @@ async function renderPromptBox({
 	value = textValue(''),
 	viewOptions = OPTIONS,
 	pendingView = MAIN_VIEW,
+	disabled = false,
 }: {
 	value?: ReturnType<typeof textValue>;
 	viewOptions?: ViewOption[];
 	pendingView?: string;
+	disabled?: boolean;
 } = {}) {
 	emitter = undefined;
 	const cycled: (1 | -1)[] = [];
@@ -137,6 +142,7 @@ async function renderPromptBox({
 						value={value}
 						viewOptions={viewOptions}
 						pendingView={pendingView}
+						disabled={disabled}
 						onCycleView={direction => cycled.push(direction)}
 						onApplyView={() => {
 							applied += 1;
@@ -237,6 +243,51 @@ describe('prompt box view selector', () => {
 
 		expect(cycled).toEqual([]);
 		expect(applied()).toBe(0);
+
+		instance.unmount();
+	});
+});
+
+describe('prompt box while a subagent view is open', () => {
+	test('the editor is replaced by the reason it is quiet', async () => {
+		const {instance, rows} = await renderPromptBox({disabled: true});
+		const lines = rows();
+
+		expect(lines.join('\n')).toContain('viewing a subagent');
+		expect(lines.join('\n')).not.toContain('Write a message...');
+
+		instance.unmount();
+	});
+
+	test('nothing typed reaches the prompt', async () => {
+		const {instance, emit, edits} = await renderPromptBox({disabled: true});
+
+		emit('h');
+		emit('i');
+		emit('\u007f');
+		emit('\r');
+		await sleep(100);
+
+		expect(edits()).toBe(0);
+
+		instance.unmount();
+	});
+
+	test('the selector still works, so the box is never a dead end', async () => {
+		// Text left in the prompt must not trap the user in the subagent view:
+		// while the box is disabled the selector owns the keys regardless.
+		const {instance, emit, cycled, applied} = await renderPromptBox({
+			disabled: true,
+			value: textValue('half a thought'),
+		});
+
+		emit(DOWN);
+		await sleep(50);
+		emit(ENTER);
+		await sleep(50);
+
+		expect(cycled).toEqual([1]);
+		expect(applied()).toBe(1);
 
 		instance.unmount();
 	});

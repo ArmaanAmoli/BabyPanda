@@ -109,6 +109,8 @@ export default function App() {
 		activeView === MAIN_VIEW
 			? undefined
 			: subagents.find(subagent => subagent.callId === activeView);
+	// The prompt belongs to the parent agent, so it is only usable in `main`.
+	const promptEnabled = activeSubAgent == null;
 	// Everything the keyboard acts on belongs to the transcript on screen, so
 	// the handlers below read the active view rather than the parent's history.
 	const viewMessages = activeSubAgent?.messages ?? messageHistory;
@@ -185,12 +187,22 @@ export default function App() {
 		provider => provider.provider === setupProviderName,
 	);
 	const command = promptText(prompt).trim().split(/\s+/)[0];
-	const showProviderMenu = isCommand && command === '/provider';
+	// Every menu below is driven by what is typed in the prompt box, so they
+	// all stand down while it is disabled: a menu left open would take the
+	// arrows and Enter for itself and strand the user in the subagent view.
+	const showProviderMenu =
+		isCommand && promptEnabled && command === '/provider';
 	const showModelMenu =
-		isCommand && command === '/model' && activeProvider != null;
+		isCommand &&
+		promptEnabled &&
+		command === '/model' &&
+		activeProvider != null;
 	const showEffortMenu =
-		isCommand && command === '/efforts' && activeProvider != null;
-	const showKeyMenu = isCommand && command === '/api-key';
+		isCommand &&
+		promptEnabled &&
+		command === '/efforts' &&
+		activeProvider != null;
+	const showKeyMenu = isCommand && promptEnabled && command === '/api-key';
 	const keyMenuItems = React.useMemo(() => {
 		const items: SlashMenuEntry[] = settings.providers.providers.map(
 			provider => ({
@@ -284,6 +296,7 @@ export default function App() {
 	);
 	const showSlashMenu =
 		slashMenuOpen &&
+		promptEnabled &&
 		!showProviderMenu &&
 		!showModelMenu &&
 		!showEffortMenu &&
@@ -1071,6 +1084,10 @@ export default function App() {
 									pendingView={pendingView}
 									onCycleView={cyclePendingView}
 									onApplyView={applyPendingView}
+									// The prompt is the parent agent's, so it stays
+									// out of the way while a subagent's transcript
+									// is on screen.
+									disabled={!promptEnabled}
 								/>
 							</Box>
 						)}
