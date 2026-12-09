@@ -44,6 +44,25 @@ protocol send `Shift+Enter` as a bare carriage return, which is
 indistinguishable from `Enter`, and many terminals swallow `Alt+Enter` as a
 window shortcut before it ever reaches the application.
 
+### View selector
+
+The row above the input appears once a subagent has been spawned this session,
+and names the transcript the chat area is showing.
+
+| Key       | Action                                                     |
+| --------- | ---------------------------------------------------------- |
+| `↑` / `↓` | Cycle the offered view: `main`, then each subagent by name |
+| `Enter`   | Open the offered view                                      |
+
+The two keys belong to the selector only while the prompt is empty. With text
+in the box they move the cursor and submit, exactly as they always have.
+
+The prompt belongs to the parent agent, so while a subagent view is open the
+box is disabled: it shows why it is quiet, and nothing typed reaches it. The
+selector keeps working in that state — even with text still in the prompt —
+so the box is never a dead end. Switching back to `main` re-enables it, with
+whatever was typed still there.
+
 ### Scrolling
 
 | Key                   | Action                                                       |
@@ -124,6 +143,10 @@ Active while the chat area has focus.
 Wheel scrolling chains outwards: once the innermost region under the cursor is
 exhausted, the remainder passes to the next one out, so a diff viewer scrolled
 to its end hands the rest of the wheel to the chat.
+
+These keys act on whichever transcript is on screen, so they work in a
+subagent view too: the arrows walk its message groups, `Space` folds its
+reasoning and tool-call blocks, and `y` copies from it.
 
 ## Menus
 
