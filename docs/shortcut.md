@@ -193,7 +193,25 @@ Typed into the prompt box and submitted with `Enter`.
 | `/api-key`             | Change the saved Nvidia or Exa API key    |
 | `/web-api-keys`        | Add or change the Exa key for web search  |
 | `/rename-session`      | Rename this session                       |
+| `/mcp`                 | Manage external MCP servers (see below)   |
 | `/<skill-name> <args>` | Activate a skill, with optional arguments |
+
+### `/mcp`
+
+Opens the MCP server menu: every configured server with its live status
+(`connected · N tools`, `disconnected`, `failed`, or `not configured`). The
+same command grammar as `babypanda mcp` works inline — `/mcp add <name> --
+<command> [args...]`, `/mcp add <name> <url>`, `/mcp remove <name>
+[--scope global|local]`, `/mcp connect <name>`, `/mcp disconnect <name>` — and
+a bare `/mcp` (or `/mcp list`) opens the menu.
+
+| Key       | Action                                       |
+| --------- | -------------------------------------------- |
+| `↑` / `↓` | Move the server selection                    |
+| `Enter`   | Open the selected server's details and tools |
+| `c`       | Connect or disconnect the selected server    |
+| `x`       | Remove the selected server from its config   |
+| `Esc`     | Back from the details, or close the menu     |
 
 ## Known quirks
 
