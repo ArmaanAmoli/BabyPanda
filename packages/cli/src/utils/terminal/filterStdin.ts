@@ -5,6 +5,12 @@ import {
 	type MouseEvent,
 } from './mouse';
 import {ESC, PASTE_START, PASTE_END, isPasteStartPrefix} from './input';
+import {
+	findIncompleteTerminalColorResponse,
+	findTerminalColorResponse,
+	type RgbColor,
+	type TerminalColorKind,
+} from './color';
 import type {ReadStream} from 'node:tty';
 
 /**
@@ -29,6 +35,9 @@ export class FilteredStdin extends PassThrough {
 	private pasteBody: string | null = null;
 
 	private readonly mouseListeners = new Set<(event: MouseEvent) => void>();
+	private readonly terminalColorListeners = new Set<
+		(kind: TerminalColorKind, color: RgbColor) => void
+	>();
 
 	private readonly onData = (chunk: Buffer | string) => {
 		this.process(chunk.toString());
@@ -86,6 +95,16 @@ export class FilteredStdin extends PassThrough {
 		};
 	}
 
+	public onTerminalColor(
+		listener: (kind: TerminalColorKind, color: RgbColor) => void,
+	) {
+		this.terminalColorListeners.add(listener);
+
+		return () => {
+			this.terminalColorListeners.delete(listener);
+		};
+	}
+
 	private process(data: string) {
 		this.buffer += data;
 
@@ -106,6 +125,33 @@ export class FilteredStdin extends PassThrough {
 				this.emitPaste(this.pasteBody);
 				this.pasteBody = null;
 				continue;
+			}
+
+			const colorResponse = findTerminalColorResponse(this.buffer);
+			if (colorResponse) {
+				if (colorResponse.index > 0) {
+					this.push(Buffer.from(this.buffer.slice(0, colorResponse.index)));
+				}
+				if (colorResponse.color) {
+					for (const listener of this.terminalColorListeners) {
+						listener(colorResponse.kind, colorResponse.color);
+					}
+				}
+				this.buffer = this.buffer.slice(
+					colorResponse.index + colorResponse.length,
+				);
+				continue;
+			}
+
+			const incompleteColorIndex = findIncompleteTerminalColorResponse(
+				this.buffer,
+			);
+			if (incompleteColorIndex !== null) {
+				if (incompleteColorIndex > 0) {
+					this.push(Buffer.from(this.buffer.slice(0, incompleteColorIndex)));
+				}
+				this.buffer = this.buffer.slice(incompleteColorIndex);
+				break;
 			}
 
 			const parsed = parseMouseEvent(this.buffer);

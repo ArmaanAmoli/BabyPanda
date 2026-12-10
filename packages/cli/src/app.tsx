@@ -145,7 +145,7 @@ export default function App() {
 	// Tab, the chat shortcuts and the escape handler cannot act on a tree the
 	// user is not looking at.
 	usePermissionModal();
-	const {rows, columns} = useTerminal();
+	const {rows, columns, refreshTerminalColors} = useTerminal();
 	const {focusMessage, moveFocus, focusedMessageIndex} = useVisibleMessages();
 	const settings = useSettings();
 	const {clearToolCalls} = useToolCalls();
@@ -425,6 +425,14 @@ export default function App() {
 	useEffect(() => {
 		refreshSkills();
 	}, []);
+
+	useEffect(() => {
+		// Re-query when keyboard focus enters the chat so a terminal theme
+		// changed while the prompt was active is reflected immediately.
+		if (focus === 'ChatBox') {
+			refreshTerminalColors();
+		}
+	}, [focus, refreshTerminalColors]);
 
 	useEffect(() => {
 		let cancelled = false;

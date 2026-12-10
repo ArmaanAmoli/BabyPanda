@@ -209,7 +209,7 @@ if (
 const {waitUntilExit, unmount} = render(
 	<>
 		<SettingsProvider>
-			<TerminalProvider>
+			<TerminalProvider filteredStdin={filteredStdin}>
 				<MouseProvider filteredStdin={filteredStdin}>
 					<ScrollProvider>
 						<SessionGate

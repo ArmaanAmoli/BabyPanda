@@ -23,6 +23,8 @@ export interface ReasoningMessageProps {
 	/** Visible rows of this item in the viewport. */
 	visibleRows: number;
 	width: number;
+	/** Subtle fill used when this block is focused by keyboard navigation. */
+	backgroundColor?: string;
 }
 
 /**
@@ -43,6 +45,7 @@ export function ReasoningMessage({
 	clipTop,
 	visibleRows,
 	width,
+	backgroundColor,
 }: ReasoningMessageProps) {
 	const frame = useSpinnerFrame(streaming);
 	const glyph = streaming ? SPINNER_FRAMES[frame]! : '∴';
@@ -65,7 +68,13 @@ export function ReasoningMessage({
 
 	if (!expanded) {
 		return (
-			<Box ref={rootRef} width={width} height={1} flexShrink={0}>
+			<Box
+				ref={rootRef}
+				width={width}
+				height={1}
+				flexShrink={0}
+				backgroundColor={backgroundColor}
+			>
 				<Text color={REASONING_ACCENT}>{glyph}</Text>
 				<Text> </Text>
 				<Text dimColor wrap="truncate">
@@ -82,6 +91,7 @@ export function ReasoningMessage({
 			height={height}
 			flexShrink={0}
 			flexDirection="column"
+			backgroundColor={backgroundColor}
 		>
 			{lines.map((line, index) => (
 				<Box
