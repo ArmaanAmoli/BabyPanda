@@ -1,5 +1,6 @@
 import React, {useState} from 'react';
 import {SessionProvider} from '../context/SessionDetails';
+import {SubAgentsProvider} from '../context/SubAgents';
 import {PendingPermissionMessagesProvider} from '../context/PendingPermissionMessages';
 import {SocketProvider} from '../context/WebSocket';
 import {MessageHistoryProvider} from '../context/MessageHistory';
@@ -43,23 +44,28 @@ export function SessionGate({
 	if (chosen !== null) {
 		return (
 			<SessionProvider id={chosen}>
-				<MessageHistoryProvider>
-					<PendingPermissionMessagesProvider>
-						<ViewPortMessageProvider>
-							<VisibleMessageProvider>
-								<ToolCallsProvider>
-									<SocketProvider>
-										<ToolCallUiProvider>
-											<ReasoningUiProvider>
-												<App />
-											</ReasoningUiProvider>
-										</ToolCallUiProvider>
-									</SocketProvider>
-								</ToolCallsProvider>
-							</VisibleMessageProvider>
-						</ViewPortMessageProvider>
-					</PendingPermissionMessagesProvider>
-				</MessageHistoryProvider>
+				{/* Outermost of the transcript providers: the socket feeds it, the
+				    focus model walks whichever view it has open, and the app
+				    renders it. */}
+				<SubAgentsProvider>
+					<MessageHistoryProvider>
+						<PendingPermissionMessagesProvider>
+							<ViewPortMessageProvider>
+								<VisibleMessageProvider>
+									<ToolCallsProvider>
+										<SocketProvider>
+											<ToolCallUiProvider>
+												<ReasoningUiProvider>
+													<App />
+												</ReasoningUiProvider>
+											</ToolCallUiProvider>
+										</SocketProvider>
+									</ToolCallsProvider>
+								</VisibleMessageProvider>
+							</ViewPortMessageProvider>
+						</PendingPermissionMessagesProvider>
+					</MessageHistoryProvider>
+				</SubAgentsProvider>
 			</SessionProvider>
 		);
 	}

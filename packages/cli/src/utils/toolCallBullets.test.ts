@@ -211,11 +211,12 @@ describe('addSkill bullet', () => {
 });
 
 describe('subagent bullet', () => {
-	test('shows the purpose and prompt, and can expand the full prompt', () => {
+	test('shows the name, purpose and prompt, and can expand the full prompt', () => {
 		const call: ToolCallEntry = {
 			id: 'sub-1',
 			name: 'sub_agent',
 			arguments: {
+				name: 'auth-map',
 				purpose: 'Explore',
 				prompt: 'Inspect the auth flow and report the entry points.',
 			},
@@ -224,9 +225,23 @@ describe('subagent bullet', () => {
 		const bullet = buildBullets([call])[0]!;
 		expect(bullet.verb).toBe('spawning subagent');
 		expect(bullet.target).toBe(
-			'Explore · Inspect the auth flow and report the entry points.',
+			'auth-map · Explore · Inspect the auth flow and report the entry points.',
 		);
 		expect(bullet.expandable).toBe(true);
+	});
+
+	test('falls back to the purpose when no name is set', () => {
+		const call: ToolCallEntry = {
+			id: 'sub-2',
+			name: 'sub_agent',
+			arguments: {
+				purpose: 'Explore',
+				prompt: 'Look at the auth flow.',
+			},
+			status: 'running',
+		};
+		const bullet = buildBullets([call])[0]!;
+		expect(bullet.target).toBe('subagent · Explore · Look at the auth flow.');
 	});
 });
 

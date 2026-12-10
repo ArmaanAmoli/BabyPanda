@@ -234,6 +234,7 @@ export const WsEventTypeSchema = z.enum([
   'tool_result',
   'skill',
   'compaction',
+  'subagent',
 ]);
 
 export const WsEventTypes = WsEventTypeSchema.enum;
@@ -458,6 +459,11 @@ export const SubAgentPurposeSchema = z.enum(subAgentPurposes);
 export type SubAgentPurpose = z.infer<typeof SubAgentPurposeSchema>;
 
 export const SubAgentSchema = z.object({
+  /**
+   * Short human-readable label for the run, chosen by the model. Shown in
+   * the prompt box view selector and the subagent view header.
+   */
+  name: z.string().trim().min(1).max(48),
   prompt: z.string(),
   purpose: SubAgentPurposeSchema,
 });
@@ -469,6 +475,7 @@ export type SubAgent = z.infer<typeof SubAgentSchema>;
  * work the subagent performed before it produced its final answer.
  */
 export const SubAgentResultSchema = z.object({
+  name: z.string(),
   purpose: SubAgentPurposeSchema,
   prompt: z.string(),
   model: z.string(),
@@ -481,6 +488,45 @@ export const SubAgentResultSchema = z.object({
   success: z.boolean(),
 });
 export type SubAgentResult = z.infer<typeof SubAgentResultSchema>;
+
+/**
+ * Lifecycle and streaming events for a running subagent, emitted by the
+ * parent agent as the `subagent` WebSocket event so the CLI can render the
+ * subagent's transcript live. `start` opens the stream, `end` closes it;
+ * between them the subagent's content, reasoning, tool calls and tool
+ * results flow through unchanged.
+ *
+ * `callId` is the id of the `sub_agent` tool call in the parent session, so
+ * the CLI can correlate this stream with the bullet in the parent transcript.
+ */
+export const SubAgentEventSchema = z.object({
+  /** Id of the `sub_agent` tool call in the parent session; keys the transcript in the CLI. */
+  callId: z.string().min(1),
+  name: z.string().min(1),
+  purpose: SubAgentPurposeSchema,
+  event: z.enum([
+    'start',
+    'content',
+    'reasoning_content',
+    'tool_call',
+    'tool_result',
+    'error',
+    'end',
+  ]),
+  /** `start` only: the full instructions the subagent was given. */
+  prompt: z.string().optional(),
+  /** `content`, `reasoning_content` and `error` payloads. */
+  content: z.string().optional(),
+  /** `tool_call` only. */
+  toolCalls: z.array(WsToolCallRequestSchema).optional(),
+  /** `tool_result` only. */
+  toolResult: WsToolResultEventSchema.optional(),
+  /** `error` and `end` only: what went wrong, when anything did. */
+  error: z.string().optional(),
+  /** `end` only: whether the subagent completed successfully. */
+  success: z.boolean().optional(),
+});
+export type SubAgentEvent = z.infer<typeof SubAgentEventSchema>;
 
 /**
  * Arguments for the `view_image` tool: read an image file off disk so the

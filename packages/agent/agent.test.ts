@@ -3,12 +3,20 @@ import { Readable } from 'node:stream';
 import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ContentType, Role, type MessagesArray } from '@baby-panda/types';
+import {
+  ContentType,
+  Role,
+  WsEventTypes,
+  type MessagesArray,
+  type SubAgentEvent,
+} from '@baby-panda/types';
 import { ProvidersEnum } from './config/models';
 
 const persistedMessages: { sessionId: string; content: string; role: Role }[] = [];
 const createdSessions: { id: string; parentSessionId?: string }[] = [];
 const deletedSessions: string[] = [];
+/** Every `subagent` event the parent agent emitted, in order. */
+const subAgentEvents: SubAgentEvent[] = [];
 let failNextSubagentSessionCreation = false;
 
 // The agent module graph opens a real SQLite database at import time through
@@ -432,6 +440,7 @@ describe('subagent tool results', () => {
     persistedMessages.length = 0;
     createdSessions.length = 0;
     deletedSessions.length = 0;
+    subAgentEvents.length = 0;
     const server = Bun.serve({
       port: 0,
       fetch: async (request) => {
@@ -473,6 +482,7 @@ describe('subagent tool results', () => {
         }
 
         const argumentsJson = JSON.stringify({
+          name: 'project-scan',
           purpose: 'Explore',
           prompt: 'Inspect the project and report what you find.',
         });
@@ -508,6 +518,9 @@ describe('subagent tool results', () => {
         'test-session-subagent-result',
       );
       await agent.init();
+      agent.on(WsEventTypes.subagent, (event: SubAgentEvent) => {
+        subAgentEvents.push(event);
+      });
       await agent.message({ role: Role.user, content: 'Delegate this to an Explore subagent.' });
 
       const storedToolMessage = persistedMessages.find(
@@ -515,8 +528,34 @@ describe('subagent tool results', () => {
       );
       expect(storedToolMessage).toBeDefined();
 
+      // The CLI renders the run live from this stream: it opens with the name
+      // and the prompt, carries the subagent's own prose and reasoning, and
+      // closes exactly once so the view never shows a run as still going.
+      const events = subAgentEvents.filter((event) => event.callId === 'call-subagent');
+      expect(events[0]).toMatchObject({
+        event: 'start',
+        name: 'project-scan',
+        purpose: 'Explore',
+        prompt: 'Inspect the project and report what you find.',
+      });
+      expect(
+        events
+          .filter((event) => event.event === 'reasoning_content')
+          .map((event) => event.content)
+          .join(''),
+      ).toBe('Inspecting the project.');
+      expect(
+        events
+          .filter((event) => event.event === 'content')
+          .map((event) => event.content)
+          .join(''),
+      ).toBe('Found the answer.');
+      expect(events.at(-1)).toMatchObject({ event: 'end', success: true });
+      expect(events.filter((event) => event.event === 'end')).toHaveLength(1);
+
       const toolRecord = JSON.parse(storedToolMessage!.content) as { content: string };
       const result = JSON.parse(toolRecord.content) as {
+        name: string;
         purpose: string;
         prompt: string;
         content: string;
@@ -527,6 +566,7 @@ describe('subagent tool results', () => {
         completed: boolean;
         success: boolean;
       };
+      expect(result.name).toBe('project-scan');
       expect(result.purpose).toBe('Explore');
       expect(result.prompt).toBe('Inspect the project and report what you find.');
       expect(result.content).toBe('Found the answer.');
@@ -624,7 +664,11 @@ describe('subagent tool results', () => {
                       type: 'function',
                       function: {
                         name: 'sub_agent',
-                        arguments: JSON.stringify({ purpose: 'Explore', prompt: 'first task' }),
+                        arguments: JSON.stringify({
+                          name: 'first-task',
+                          purpose: 'Explore',
+                          prompt: 'first task',
+                        }),
                       },
                     },
                     {
@@ -633,7 +677,11 @@ describe('subagent tool results', () => {
                       type: 'function',
                       function: {
                         name: 'sub_agent',
-                        arguments: JSON.stringify({ purpose: 'Explore', prompt: 'second task' }),
+                        arguments: JSON.stringify({
+                          name: 'second-task',
+                          purpose: 'Explore',
+                          prompt: 'second task',
+                        }),
                       },
                     },
                   ],
@@ -692,6 +740,7 @@ describe('subagent tool results', () => {
     persistedMessages.length = 0;
     createdSessions.length = 0;
     deletedSessions.length = 0;
+    subAgentEvents.length = 0;
     failNextSubagentSessionCreation = true;
     const server = Bun.serve({
       port: 0,
@@ -743,7 +792,11 @@ describe('subagent tool results', () => {
                       type: 'function',
                       function: {
                         name: 'sub_agent',
-                        arguments: JSON.stringify({ purpose: 'Explore', prompt: 'first task' }),
+                        arguments: JSON.stringify({
+                          name: 'first-task',
+                          purpose: 'Explore',
+                          prompt: 'first task',
+                        }),
                       },
                     },
                     {
@@ -752,7 +805,11 @@ describe('subagent tool results', () => {
                       type: 'function',
                       function: {
                         name: 'sub_agent',
-                        arguments: JSON.stringify({ purpose: 'Explore', prompt: 'second task' }),
+                        arguments: JSON.stringify({
+                          name: 'second-task',
+                          purpose: 'Explore',
+                          prompt: 'second task',
+                        }),
                       },
                     },
                   ],
@@ -772,11 +829,25 @@ describe('subagent tool results', () => {
         'test-session-subagent-rejection',
       );
       await agent.init();
+      agent.on(WsEventTypes.subagent, (event: SubAgentEvent) => {
+        subAgentEvents.push(event);
+      });
       await agent.message({ role: Role.user, content: 'Run two subagents.' });
 
       // Only the second subagent got far enough to create a session.
       expect(createdSessions).toHaveLength(1);
       expect(deletedSessions).toHaveLength(1);
+
+      // Both runs were announced and both were closed, the failed one with its
+      // reason: the view must never be left showing a subagent as running.
+      for (const callId of ['call-subagent-rejected', 'call-subagent-ok']) {
+        const events = subAgentEvents.filter((event) => event.callId === callId);
+        expect(events[0]).toMatchObject({ event: 'start' });
+        expect(events.at(-1)).toMatchObject({ event: 'end' });
+      }
+      const rejected = subAgentEvents.filter((event) => event.callId === 'call-subagent-rejected');
+      expect(rejected.at(-1)).toMatchObject({ event: 'end', success: false });
+      expect(String(rejected.at(-1)?.error)).toContain('session creation failed');
 
       const rejectedResultMessage = persistedMessages.find(
         (message) =>

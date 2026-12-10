@@ -24,6 +24,7 @@ import {
 	WebApiKeyBox,
 } from './components/commandMenu';
 import {ChatBox} from './components/ChatBox';
+import {SubAgentView} from './components/SubAgentView';
 import {StatusBar} from './components/statusBar';
 import {
 	ContentType,
@@ -65,6 +66,8 @@ import {useToolCalls} from './hooks/useToolCalls';
 import {getMessageGroups} from './utils/messageGroups';
 import {buildTranscriptBoxes} from './utils/responseSlots';
 import {getSlashMenuHeight, type SlashMenuEntry} from './utils/slashMenuLayout';
+import {useSubAgents} from './context/SubAgents';
+import {buildViewOptions, MAIN_VIEW} from './utils/viewSelector';
 
 const SLASH_COMMANDS: {name: string; description: string}[] = [
 	{name: 'provider', description: 'switch provider'},
@@ -88,7 +91,33 @@ export default function App() {
 	// kept locally, so a rename is reflected without another round trip.
 	const [sessionName, setSessionName] = useState('');
 	const {messageHistory, setMessageHistory, lastRole} = useMessageHistory();
-	const messageGroups = getMessageGroups(messageHistory);
+	const {
+		subagents,
+		activeView,
+		pendingView,
+		cyclePendingView,
+		applyPendingView,
+	} = useSubAgents();
+	const viewOptions = React.useMemo(
+		() => buildViewOptions(subagents),
+		[subagents],
+	);
+	// The selector row only exists once there is something besides the parent
+	// transcript to switch to.
+	const showViewSelector = viewOptions.length > 1;
+	const activeSubAgent =
+		activeView === MAIN_VIEW
+			? undefined
+			: subagents.find(subagent => subagent.callId === activeView);
+	// The prompt belongs to the parent agent, so it is only usable in `main`.
+	const promptEnabled = activeSubAgent == null;
+	// Everything the keyboard acts on belongs to the transcript on screen, so
+	// the handlers below read the active view rather than the parent's history.
+	const viewMessages = activeSubAgent?.messages ?? messageHistory;
+	// The rendered view namespaces its reasoning keys with the subagent's call
+	// id, so the toggle below has to build the same key.
+	const reasoningKeyPrefix = activeSubAgent ? `${activeSubAgent.callId}-` : '';
+	const messageGroups = getMessageGroups(viewMessages);
 	const [prompt, setPrompt] = useState<PromptValue>(() => textValue(''));
 	const [isCommand, setIsCommand] = useState(false);
 	const [skills, setSkills] = useState<SkillFile[]>([]);
@@ -128,7 +157,7 @@ export default function App() {
 		settings.compaction.compacting,
 		pendingPermissionMessages.length > 0,
 	);
-	const transcriptBoxes = buildTranscriptBoxes(messageHistory);
+	const transcriptBoxes = buildTranscriptBoxes(viewMessages);
 	const refreshSkills = () => {
 		getSkillsFiles()
 			.then(setSkills)
@@ -158,12 +187,22 @@ export default function App() {
 		provider => provider.provider === setupProviderName,
 	);
 	const command = promptText(prompt).trim().split(/\s+/)[0];
-	const showProviderMenu = isCommand && command === '/provider';
+	// Every menu below is driven by what is typed in the prompt box, so they
+	// all stand down while it is disabled: a menu left open would take the
+	// arrows and Enter for itself and strand the user in the subagent view.
+	const showProviderMenu =
+		isCommand && promptEnabled && command === '/provider';
 	const showModelMenu =
-		isCommand && command === '/model' && activeProvider != null;
+		isCommand &&
+		promptEnabled &&
+		command === '/model' &&
+		activeProvider != null;
 	const showEffortMenu =
-		isCommand && command === '/efforts' && activeProvider != null;
-	const showKeyMenu = isCommand && command === '/api-key';
+		isCommand &&
+		promptEnabled &&
+		command === '/efforts' &&
+		activeProvider != null;
+	const showKeyMenu = isCommand && promptEnabled && command === '/api-key';
 	const keyMenuItems = React.useMemo(() => {
 		const items: SlashMenuEntry[] = settings.providers.providers.map(
 			provider => ({
@@ -257,6 +296,7 @@ export default function App() {
 	);
 	const showSlashMenu =
 		slashMenuOpen &&
+		promptEnabled &&
 		!showProviderMenu &&
 		!showModelMenu &&
 		!showEffortMenu &&
@@ -278,7 +318,12 @@ export default function App() {
 		: promptMaxHeight;
 	const promptWidth = getPromptWrapWidth(columns, PADDING_APP);
 	const promptLineCount = getPromptLineCount(prompt, promptWidth);
-	const promptHeight = Math.min(promptCeiling, promptLineCount + 2);
+	// The prompt box draws a rule above and below the input, plus the view
+	// selector row while one is offered, so it is exactly that tall.
+	const promptHeight = Math.min(
+		promptCeiling,
+		promptLineCount + 2 + (showViewSelector ? 1 : 0),
+	);
 	// the permission box grows with the command length so every option
 	// stays visible; it is capped so the prompt and status bar keep room
 	const permissionContent = pendingPermissionMessages.at(-1)?.content;
@@ -700,9 +745,9 @@ export default function App() {
 		if (key.tab) {
 			const newFocus: Focused = focus === 'ChatBox' ? 'PromptBox' : 'ChatBox';
 			setFocus(newFocus);
-			const recentMessage = messageHistory.at(-1);
+			const recentMessage = viewMessages.at(-1);
 			if (newFocus === 'ChatBox' && recentMessage) {
-				focusMessage(messageHistory.length - 1);
+				focusMessage(viewMessages.length - 1);
 			} else if (newFocus === 'PromptBox') {
 				focusMessage(null);
 			}
@@ -725,7 +770,7 @@ export default function App() {
 					: messageGroups.find(group => group.includes(focusedMessageIndex));
 			if (selectedGroup) {
 				const content = selectedGroup
-					.map(index => messageHistory[index]?.content)
+					.map(index => viewMessages[index]?.content)
 					.filter((value): value is string => value !== undefined)
 					.join('\n');
 				void copyToClipboard(content)
@@ -739,17 +784,17 @@ export default function App() {
 		}
 		if (_input === ' ' && focus === 'ChatBox' && focusedMessageIndex !== null) {
 			// expand/collapse the focused reasoning block or tool-call group
-			const focusedMessage = messageHistory[focusedMessageIndex];
+			const focusedMessage = viewMessages[focusedMessageIndex];
 			if (focusedMessage?.role === ContentType.reasoning_content) {
 				// the reasoning key is the owning box's first message index,
-				// matching the key ChatBox renders the block with
+				// prefixed exactly as the rendered view prefixes it
 				const box = transcriptBoxes.find(
 					candidate =>
 						candidate.kind === 'reasoning' &&
 						candidate.indices.includes(focusedMessageIndex),
 				);
 				if (box?.kind === 'reasoning') {
-					toggleReasoning(`reasoning-${box.indices[0]}`);
+					toggleReasoning(`reasoning-${reasoningKeyPrefix}${box.indices[0]}`);
 				}
 				return;
 			}
@@ -804,8 +849,14 @@ export default function App() {
 					    This also keeps the visible line count (end - start + 1)
 					    equal to the container height (rows - HEIGHT_OF_PROMPT_BOX).
 					    The banner is the first item inside ChatBox, so it scrolls
-					    up with the transcript rather than being erased on input. */}
-					<ChatBox height={chatHeight} sessionId={sessionId} />
+					    up with the transcript rather than being erased on input.
+					    A subagent view replaces the whole region: its transcript
+					    is the only place that work is visible. */}
+					{activeSubAgent ? (
+						<SubAgentView subagent={activeSubAgent} height={chatHeight} />
+					) : (
+						<ChatBox height={chatHeight} sessionId={sessionId} />
+					)}
 				</Box>
 
 				<Box
@@ -1029,6 +1080,14 @@ export default function App() {
 									maxHeight={promptHeight}
 									menuOpen={showSlashMenu}
 									onStatus={showClipboardStatus}
+									viewOptions={viewOptions}
+									pendingView={pendingView}
+									onCycleView={cyclePendingView}
+									onApplyView={applyPendingView}
+									// The prompt is the parent agent's, so it stays
+									// out of the way while a subagent's transcript
+									// is on screen.
+									disabled={!promptEnabled}
 								/>
 							</Box>
 						)}
