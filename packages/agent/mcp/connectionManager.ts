@@ -1,6 +1,7 @@
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import type { Readable } from 'node:stream';
 import { mcpToolName, type McpServerConfig, type McpServerStatus } from '@baby-panda/types';
 import type { ConfiguredMcpServer } from '@baby-panda/utils';
 import type { ModelTool } from '../config/tools';
@@ -62,6 +63,10 @@ type Connection =
 const CLIENT_INFO = { name: 'babypanda', version: '1.0.0' } as const;
 const CONNECT_TIMEOUT_MS = 30_000;
 const CALL_TIMEOUT_MS = 120_000;
+/** How much of a stdio server's stderr is kept for the failure message. */
+const STDERR_TAIL_LIMIT = 8 * 1024;
+/** How much of that tail is quoted in the (single-line) status error. */
+const STDERR_REPORT_LIMIT = 500;
 
 function errorToString(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -73,6 +78,43 @@ function errorToString(error: unknown): string {
   }
 }
 
+/**
+ * Drains a stdio server's stderr into a bounded tail.
+ *
+ * The SDK defaults to `stderr: "inherit"`, which would let the server's own
+ * output — npx install notices, server logs — write straight over the
+ * terminal the TUI owns. The transport is created with `stderr: "pipe"`, and
+ * this keeps that pipe drained (a full buffer would block the child) while
+ * remembering the tail for the failure message.
+ */
+function captureStderr(transport: StdioClientTransport): () => string {
+  let tail = '';
+  // The PassThrough exists before start(), so early output (a failing npx, a
+  // missing binary) is captured too.
+  const stream = transport.stderr as Readable | null;
+  if (stream) {
+    stream.on('data', (chunk: Buffer | string) => {
+      tail += typeof chunk === 'string' ? chunk : chunk.toString();
+      if (tail.length > STDERR_TAIL_LIMIT) {
+        tail = tail.slice(-STDERR_TAIL_LIMIT);
+      }
+    });
+    stream.on('error', () => {
+      // A server that dies mid-stream closes the pipe; the tail is still
+      // worth reporting.
+    });
+  }
+  return () => tail.trim();
+}
+
+/** Collapses a captured tail into one short line for a status message. */
+function reportStderr(tail: string): string {
+  const oneLine = tail.replace(/\s+/g, ' ').trim();
+  return oneLine.length > STDERR_REPORT_LIMIT
+    ? `${oneLine.slice(0, STDERR_REPORT_LIMIT)}…`
+    : oneLine;
+}
+
 /** The default session factory: the official MCP client SDK. */
 export const createSdkSession: McpSessionFactory = async (config) => {
   const transport =
@@ -81,12 +123,27 @@ export const createSdkSession: McpSessionFactory = async (config) => {
           command: config.command,
           args: config.args,
           env: config.env,
+          // Never inherit: the TUI owns the terminal, and a server writing to
+          // the inherited stderr overwrites the UI. Piped and drained below.
+          stderr: 'pipe',
         })
       : new StreamableHTTPClientTransport(new URL(config.url), {
           requestInit: { headers: config.headers },
         });
+  const stderrTail =
+    config.transport === 'stdio' ? captureStderr(transport as StdioClientTransport) : () => '';
   const client = new Client(CLIENT_INFO, { capabilities: {} });
-  await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
+  try {
+    await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
+  } catch (error) {
+    // A failed handshake is far easier to act on with the server's own
+    // complaint attached (a missing binary, an npx error, a bad URL).
+    const tail = reportStderr(stderrTail());
+    const message = errorToString(error);
+    throw new Error(tail.length > 0 ? `${message} — server output: ${tail}` : message, {
+      cause: error,
+    });
+  }
   // The SDK client structurally satisfies McpSession; the cast keeps the
   // module's contract independent of the SDK's exact generic signatures.
   return client as unknown as McpSession;
