@@ -55,8 +55,16 @@ const rows: McpMenuRow[] = [
 		status: 'connected',
 		transport: 'stdio',
 		target: 'npx @playwright/mcp@latest --headless',
-		toolCount: 2,
-		tools: ['browser_click', 'browser_navigate'],
+		toolCount: 7,
+		tools: [
+			{name: 'browser_click', description: 'Click an element.'},
+			{name: 'browser_navigate', description: 'Open a URL.'},
+			{name: 'browser_close'},
+			{name: 'browser_resize'},
+			{name: 'browser_console_messages'},
+			{name: 'browser_handle_dialog'},
+			{name: 'browser_evaluate'},
+		],
 	},
 	{
 		name: 'linear',
@@ -77,9 +85,21 @@ function Harness({items}: {items: McpMenuRow[]}) {
 		internal_eventEmitter: EventEmitter;
 	};
 	emitter = context.internal_eventEmitter;
+	// The detail view is App state in production, so the harness holds it in
+	// state too: a plain variable would not re-render on open.
+	const [detail, setDetail] = React.useState<string | null>(null);
 	return (
 		<McpMenu
 			rows={items}
+			detailName={detail}
+			onOpenDetail={name => {
+				setDetail(name);
+				actions.push(`detail:${name}`);
+			}}
+			onCloseDetail={() => {
+				setDetail(null);
+				actions.push('detail-close');
+			}}
 			onClose={() => actions.push('close')}
 			onConnect={name => actions.push(`connect:${name}`)}
 			onDisconnect={name => actions.push(`disconnect:${name}`)}
@@ -137,7 +157,7 @@ describe('mcp menu', () => {
 		const text = lines().join('\n');
 
 		expect(text).toContain('playwright');
-		expect(text).toContain('connected · 2 tools');
+		expect(text).toContain('connected · 7 tools');
 		expect(text).toContain('linear');
 		expect(text).toContain('failed · handshake timeout');
 		expect(text).toContain('idle');
@@ -146,14 +166,61 @@ describe('mcp menu', () => {
 		instance.unmount();
 	});
 
-	test('enter opens the detail view with the target and tools', async () => {
+	test('enter opens the detail view: target, then one tool per row', async () => {
 		const {instance, lines, emit} = await renderMenu();
 		emit(ENTER);
 		await sleep(100);
+		const text = lines();
+
+		expect(text.join('\n')).toContain('npx @playwright/mcp@latest --headless');
+		// The tools are a vertical list, not one wrapped line: each name owns
+		// its own row, and the first five are all visible at once.
+		const toolRows = text.filter(line => line.includes('browser_'));
+		expect(toolRows).toHaveLength(5);
+		expect(toolRows[0]).toContain('browser_click');
+		expect(toolRows[0]).toContain('Click an element.');
+		expect(toolRows[4]).toContain('browser_console_messages');
+		// The sixth tool is below the fold until the list scrolls.
+		expect(text.join('\n')).not.toContain('browser_handle_dialog');
+		// The escape hint is on screen, on its own line.
+		expect(text.join('\n')).toContain('esc back');
+
+		instance.unmount();
+	});
+
+	test('arrows scroll the tool list, five rows at a time', async () => {
+		const {instance, lines, emit} = await renderMenu();
+		emit(ENTER);
+		await sleep(100);
+		emit(DOWN);
+		emit(DOWN);
+		emit(DOWN);
+		emit(DOWN);
+		emit(DOWN);
+		await sleep(100);
 		const text = lines().join('\n');
 
-		expect(text).toContain('npx @playwright/mcp@latest --headless');
-		expect(text).toContain('browser_click, browser_navigate');
+		// The window followed the highlight: the first tool scrolled off and
+		// the last one is now reachable.
+		expect(text).not.toContain('browser_click');
+		expect(text).toContain('browser_evaluate');
+
+		instance.unmount();
+	});
+
+	test('enter on a tool does nothing', async () => {
+		const {instance, emit} = await renderMenu();
+		emit(ENTER);
+		await sleep(100);
+		const before = actions.length;
+		emit(ENTER);
+		emit(DOWN);
+		emit(ENTER);
+		await sleep(100);
+
+		// Opening the detail view was the only action; the tool list itself
+		// is a listing, not a set of actions.
+		expect(actions.slice(before)).toEqual([]);
 
 		instance.unmount();
 	});
@@ -192,10 +259,10 @@ describe('mcp menu', () => {
 		emit(ESCAPE);
 		await sleep(100);
 		// Back at the list, not closed yet.
-		expect(actions).toEqual([]);
+		expect(actions).toEqual(['detail:playwright', 'detail-close']);
 		emit(ESCAPE);
-		await waitFor(() => actions.length === 1, 'close action');
-		expect(actions).toEqual(['close']);
+		await waitFor(() => actions.at(-1) === 'close', 'close action');
+		expect(actions).toEqual(['detail:playwright', 'detail-close', 'close']);
 
 		instance.unmount();
 	});

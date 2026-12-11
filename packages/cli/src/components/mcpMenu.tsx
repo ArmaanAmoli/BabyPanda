@@ -4,6 +4,8 @@ import {getInputColumnWidth} from '../layout';
 import {useTerminal} from '../hooks/useTerminal';
 import {MENU_COMMAND, MENU_DESCRIPTION, MENU_ROW_HIGHLIGHT} from '../theme';
 import {padEndToWidth} from '../utils/slashMenuLayout';
+import {SlashCommandMenu} from './commandMenu';
+import type {SlashMenuEntry} from '../utils/slashMenuLayout';
 import type {McpScope, McpServerStatus} from '@baby-panda/types';
 
 /**
@@ -18,9 +20,12 @@ export interface McpMenuRow {
 	/** The command line (stdio) or URL (remote), when configured. */
 	target?: string;
 	toolCount?: number;
-	tools?: string[];
+	tools?: {name: string; description?: string}[];
 	error?: string;
 }
+
+/** Tool rows visible in the detail view at once; the rest scroll. */
+export const TOOL_ROWS = 5;
 
 const STATUS_LABEL: Record<McpServerStatus['status'], string> = {
 	connected: 'connected',
@@ -49,14 +54,22 @@ function statusText(row: McpMenuRow): string {
 
 /**
  * The `/mcp` menu: every configured server with its live status. Enter opens
- * the detail view (command/URL and discovered tools), `c` connects or
- * disconnects, `x` removes the server from its config, escape closes.
+ * the detail view (command/URL and the discovered tools), `c` connects or
+ * disconnects, `x` removes the server from its config, escape goes back and
+ * then closes.
+ *
+ * The detail view's tool list reuses the slash-command menu element — one
+ * tool per row, five rows at a time, the highlight following the arrows —
+ * except that Enter does nothing: a tool is a listing, not an action.
  *
  * It owns up/down/enter/escape while it is open, exactly like the slash
  * menu, so the prompt box stays out of the way.
  */
 export function McpMenu({
 	rows,
+	detailName,
+	onOpenDetail,
+	onCloseDetail,
 	onClose,
 	onConnect,
 	onDisconnect,
@@ -66,6 +79,10 @@ export function McpMenu({
 	isFocused = true,
 }: {
 	rows: McpMenuRow[];
+	/** Server whose detail view is open, or null for the list. */
+	detailName: string | null;
+	onOpenDetail: (name: string) => void;
+	onCloseDetail: () => void;
 	onClose: () => void;
 	onConnect: (name: string) => void;
 	onDisconnect: (name: string) => void;
@@ -80,10 +97,23 @@ export function McpMenu({
 	const rowBudget = Math.max(4, limit ?? Number.MAX_SAFE_INTEGER);
 	const [selection, setSelection] = React.useState({rows, index: 0});
 	const selectedIndex = selection.rows === rows ? selection.index : 0;
-	const [detailName, setDetailName] = React.useState<string | null>(null);
 	const selected = rows[selectedIndex];
 	const detail =
 		detailName === null ? undefined : rows.find(row => row.name === detailName);
+
+	// Keyed on the rows array (stable across keystrokes) so the slash menu's
+	// highlight survives re-renders instead of resetting to the top.
+	const toolEntries = React.useMemo<SlashMenuEntry[]>(() => {
+		const tools =
+			detailName === null
+				? []
+				: (rows.find(row => row.name === detailName)?.tools ?? []);
+		return tools.map(tool => ({
+			name: tool.name,
+			description: tool.description ?? '',
+			value: tool.name,
+		}));
+	}, [rows, detailName]);
 
 	const move = (delta: number) => {
 		setSelection(current => {
@@ -95,15 +125,17 @@ export function McpMenu({
 	useInput(
 		(_input, key) => {
 			if (key.escape) {
+				// Back out of the detail view first, then close the menu.
 				if (detailName !== null) {
-					setDetailName(null);
+					onCloseDetail();
 					return;
 				}
 				onClose();
 				return;
 			}
 			if (detailName !== null) {
-				// The detail view owns only its own actions.
+				// The detail view owns only its own actions; arrows and enter
+				// belong to the tool list below.
 				if (_input === 'c' && detail) {
 					if (detail.status === 'connected') onDisconnect(detail.name);
 					else onConnect(detail.name);
@@ -120,7 +152,7 @@ export function McpMenu({
 				return;
 			}
 			if (key.return && selected) {
-				setDetailName(selected.name);
+				onOpenDetail(selected.name);
 				return;
 			}
 			if (_input === 'c' && selected) {
@@ -150,12 +182,20 @@ export function McpMenu({
 					{detail.scope} · {detail.transport ?? 'unknown transport'}
 					{detail.target ? ` · ${detail.target}` : ''}
 				</Text>
-				{detail.tools && detail.tools.length > 0 ? (
-					<Text dimColor>tools: {detail.tools.join(', ')}</Text>
+				{toolEntries.length > 0 ? (
+					<SlashCommandMenu
+						items={toolEntries}
+						// A tool is a listing, not an action: enter does nothing.
+						onSelect={() => {}}
+						limit={TOOL_ROWS}
+						width={width}
+					/>
 				) : (
 					<Text dimColor>no tools discovered</Text>
 				)}
-				<Text dimColor>c connect/disconnect · x remove · esc back</Text>
+				<Text dimColor>
+					↑↓ scroll tools · c connect/disconnect · x remove · esc back
+				</Text>
 			</Box>
 		);
 	}

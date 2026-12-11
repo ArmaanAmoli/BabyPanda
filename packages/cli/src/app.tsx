@@ -58,7 +58,7 @@ import {executeCommand} from './utils/commands/executeCommands';
 import {parseMcpCommand} from './utils/commands/mcpCommand';
 import {getSkillsFiles, loadMcpServers} from '@baby-panda/utils';
 import type {SkillFile, ConfiguredMcpServer} from '@baby-panda/utils';
-import {McpMenu, type McpMenuRow} from './components/mcpMenu';
+import {McpMenu, TOOL_ROWS, type McpMenuRow} from './components/mcpMenu';
 import {useMcp} from './context/McpContext';
 import {splitSkillInvocation} from './utils/skillInvocation';
 import {enqueuePendingSkillMessage} from './utils/pendingSkillMessages';
@@ -142,8 +142,10 @@ export default function App() {
 	const [showWebKeyPrompt, setShowWebKeyPrompt] = useState(false);
 	// `/mcp`: the interactive server menu, plus the merged config it renders
 	// (re-read whenever the menu opens, so out-of-TUI `babypanda mcp` changes
-	// show up).
+	// show up). The open detail view lives here too, because it changes how
+	// much room the menu needs.
 	const [mcpMenuOpen, setMcpMenuOpen] = useState(false);
+	const [mcpDetailName, setMcpDetailName] = useState<string | null>(null);
 	const [mcpConfig, setMcpConfig] = useState<ConfiguredMcpServer[]>([]);
 	const mcp = useMcp();
 	// const [webKeyPromptDismissed, setWebKeyPromptDismissed] = useState(false);
@@ -452,8 +454,19 @@ export default function App() {
 		? getSlashMenuHeight(slashItems, menuWidth, menuLimit)
 		: 0;
 	const mcpMenuVisible = mcpMenuOpen && !permissionPending;
+	// The detail view is taller: header, target, up to five tool rows and the
+	// hint line. The list is its rows plus the hint.
+	const mcpDetailRow =
+		mcpDetailName === null
+			? undefined
+			: mcpRows.find(row => row.name === mcpDetailName);
 	const mcpMenuHeight = mcpMenuVisible
-		? Math.min(mcpRows.length + 2, menuLimit)
+		? mcpDetailRow === undefined
+			? Math.min(mcpRows.length + 2, menuLimit)
+			: Math.min(
+					3 + Math.min(mcpDetailRow.tools?.length ?? 0, TOOL_ROWS) + 1,
+					menuLimit,
+				)
 		: 0;
 	// The menu is the last thing above the status bar, so it is the one that
 	// owes the gap.
@@ -1231,7 +1244,13 @@ export default function App() {
 						<Box height={mcpMenuHeight} width="100%">
 							<McpMenu
 								rows={mcpRows}
-								onClose={() => setMcpMenuOpen(false)}
+								detailName={mcpDetailName}
+								onOpenDetail={setMcpDetailName}
+								onCloseDetail={() => setMcpDetailName(null)}
+								onClose={() => {
+									setMcpMenuOpen(false);
+									setMcpDetailName(null);
+								}}
 								onConnect={name => sendMcpAction({action: 'connect', name})}
 								onDisconnect={name =>
 									sendMcpAction({action: 'disconnect', name})

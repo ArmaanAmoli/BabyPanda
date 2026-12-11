@@ -246,7 +246,7 @@ describe('buildStatuses', () => {
         transport: 'remote',
         status: 'connected',
         toolCount: 1,
-        tools: ['do_thing'],
+        tools: [{ name: 'do_thing', description: 'does a thing' }],
       },
       { name: 'idle', scope: 'global', transport: 'stdio', status: 'disconnected' },
     ]);
