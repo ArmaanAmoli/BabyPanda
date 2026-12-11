@@ -51,7 +51,7 @@ const page: DocPage = {
     { kind: 'heading', level: 2, text: 'Diffs for write and edit calls' },
     {
       kind: 'p',
-      text: 'A `write` or `edit` call expands into a unified diff with a line-number gutter. Added lines are green on a dark green tint, removed lines red on a dark red tint, and context lines stay neutral. Long diffs collapse unchanged regions into a gap row rather than scrolling them past.',
+      text: 'A `write` or `edit` call shows a unified diff with a line-number gutter, expanded by default — click the call’s bullet to collapse it again. Added lines are green on a dark green tint, removed lines red on a dark red tint, and context lines stay neutral. Long diffs collapse unchanged regions into a gap row rather than scrolling them past.',
     },
     {
       kind: 'code',

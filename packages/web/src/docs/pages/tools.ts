@@ -71,7 +71,7 @@ const page: DocPage = {
     { kind: 'heading', level: 2, text: 'How tool calls render' },
     {
       kind: 'p',
-      text: 'Each call is a bullet: a status-coloured dot, the verb, and a dim target. Clicking the bullet — or pressing `Space` on a focused one — expands that call’s detail, which is a unified diff for `write` and `edit`, the command for `shell`, and the raw result otherwise.',
+      text: 'Each call is a bullet: a status-coloured dot, the verb, and a dim target. A `write` or `edit` call shows its unified diff straight away; clicking the bullet — or pressing `Space` on a focused one — collapses it again. For `shell` and every other call, the same click expands the detail: the command for `shell`, and the raw result otherwise.',
     },
     {
       kind: 'code',

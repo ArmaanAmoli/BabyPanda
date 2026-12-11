@@ -108,7 +108,7 @@ export function TranscriptList({
 	const {
 		isGroupExpanded,
 		toggleGroup,
-		expandedDiffs,
+		isDiffExpanded,
 		toggleDiff,
 		expandGroup,
 		isCommandExpanded,
@@ -172,11 +172,6 @@ export function TranscriptList({
 			}),
 		];
 	}, [viewPortMessages, messages, banner, keyPrefix]);
-
-	const isDiffExpanded = useCallback(
-		(callId: string) => expandedDiffs[callId] === true,
-		[expandedDiffs],
-	);
 
 	// Height cache: keyed by the items, the expand state and the terminal
 	// size, so it is invalidated exactly when content, expanded/collapsed
