@@ -414,6 +414,12 @@ export const WsEventMessageSchema = z.discriminatedUnion('eventType', [
  * Server -> CLI MCP status push: the full state of every configured server,
  * so the `/mcp` menu can render without a second round trip.
  */
+/** One tool a connected MCP server advertises, for the /mcp detail view. */
+export const McpServerToolSchema = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+});
+
 export const McpServerStatusSchema = z.object({
   name: z.string(),
   scope: McpScopeSchema,
@@ -422,8 +428,8 @@ export const McpServerStatusSchema = z.object({
   transport: z.enum(['stdio', 'remote']).optional(),
   /** Present for a connected server: how many tools it advertises. */
   toolCount: z.number().int().nonnegative().optional(),
-  /** Present for a connected server: the discovered tool names. */
-  tools: z.array(z.string()).optional(),
+  /** Present for a connected server: the discovered tools. */
+  tools: z.array(McpServerToolSchema).optional(),
   /** Present for a failed server: why the connection failed. */
   error: z.string().optional(),
 });

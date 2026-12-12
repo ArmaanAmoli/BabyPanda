@@ -3,6 +3,7 @@ import {SessionProvider} from '../context/SessionDetails';
 import {SubAgentsProvider} from '../context/SubAgents';
 import {PendingPermissionMessagesProvider} from '../context/PendingPermissionMessages';
 import {SocketProvider} from '../context/WebSocket';
+import {McpProvider} from '../context/McpContext';
 import {MessageHistoryProvider} from '../context/MessageHistory';
 import {ViewPortMessageProvider} from '../context/ViewPortMessage';
 import {VisibleMessageProvider} from '../context/VisibleMessages';
@@ -53,13 +54,15 @@ export function SessionGate({
 							<ViewPortMessageProvider>
 								<VisibleMessageProvider>
 									<ToolCallsProvider>
-										<SocketProvider>
-											<ToolCallUiProvider>
-												<ReasoningUiProvider>
-													<App />
-												</ReasoningUiProvider>
-											</ToolCallUiProvider>
-										</SocketProvider>
+										<McpProvider>
+											<SocketProvider>
+												<ToolCallUiProvider>
+													<ReasoningUiProvider>
+														<App />
+													</ReasoningUiProvider>
+												</ToolCallUiProvider>
+											</SocketProvider>
+										</McpProvider>
 									</ToolCallsProvider>
 								</VisibleMessageProvider>
 							</ViewPortMessageProvider>

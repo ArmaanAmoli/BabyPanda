@@ -336,7 +336,10 @@ export class McpConnectionManager {
           ...base,
           status: 'connected' as const,
           toolCount: connection.tools.length,
-          tools: connection.tools.map((tool) => tool.name),
+          tools: connection.tools.map((tool) => ({
+            name: tool.name,
+            ...(tool.description !== undefined ? { description: tool.description } : {}),
+          })),
         };
       }
       if (connection?.status === 'failed') {

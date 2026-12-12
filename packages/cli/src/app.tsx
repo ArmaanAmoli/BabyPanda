@@ -56,8 +56,11 @@ import {useInput} from 'ink';
 import {useVisibleMessages} from './hooks/useVisibleMessages';
 import {copyToClipboard} from './utils/copyToClipboard';
 import {executeCommand} from './utils/commands/executeCommands';
-import {getSkillsFiles} from '@baby-panda/utils';
-import type {SkillFile} from '@baby-panda/utils';
+import {parseMcpCommand} from './utils/commands/mcpCommand';
+import {getSkillsFiles, loadMcpServers} from '@baby-panda/utils';
+import type {SkillFile, ConfiguredMcpServer} from '@baby-panda/utils';
+import {McpMenu, TOOL_ROWS, type McpMenuRow} from './components/mcpMenu';
+import {useMcp} from './context/McpContext';
 import {splitSkillInvocation} from './utils/skillInvocation';
 import {enqueuePendingSkillMessage} from './utils/pendingSkillMessages';
 import {useSettings} from './hooks/useSettings';
@@ -80,6 +83,10 @@ const SLASH_COMMANDS: {name: string; description: string}[] = [
 	},
 	{name: 'api-key', description: 'change the Nvidia or Exa API key'},
 	{name: 'rename-session', description: 'rename this session'},
+	{
+		name: 'mcp',
+		description: 'manage external MCP servers (add, remove, connect)',
+	},
 ];
 export default function App() {
 	const {exit} = useApp();
@@ -134,6 +141,14 @@ export default function App() {
 		null,
 	);
 	const [showWebKeyPrompt, setShowWebKeyPrompt] = useState(false);
+	// `/mcp`: the interactive server menu, plus the merged config it renders
+	// (re-read whenever the menu opens, so out-of-TUI `babypanda mcp` changes
+	// show up). The open detail view lives here too, because it changes how
+	// much room the menu needs.
+	const [mcpMenuOpen, setMcpMenuOpen] = useState(false);
+	const [mcpDetailName, setMcpDetailName] = useState<string | null>(null);
+	const [mcpConfig, setMcpConfig] = useState<ConfiguredMcpServer[]>([]);
+	const mcp = useMcp();
 	// const [webKeyPromptDismissed, setWebKeyPromptDismissed] = useState(false);
 	// `/api-key` flow: which credential is being changed — a model provider
 	// name (e.g. Nvidia) or EXA_PROVIDER. `null` = no key-change box open.
@@ -295,6 +310,41 @@ export default function App() {
 			})),
 		[settings.model.reasoningEfforts, settings.model.reasoningEffort],
 	);
+	// The /mcp menu rows: the merged config provides the target (command or
+	// URL), the server's status pushes provide the live state. A status whose
+	// server is no longer configured still shows, as "not configured".
+	const mcpRows = React.useMemo<McpMenuRow[]>(() => {
+		const statusByName = new Map(
+			mcp.servers.map(server => [server.name, server]),
+		);
+		const rows: McpMenuRow[] = mcpConfig.map(server => {
+			const status = statusByName.get(server.name);
+			const target =
+				server.config.transport === 'stdio'
+					? [server.config.command, ...server.config.args].join(' ')
+					: server.config.url;
+			return {
+				name: server.name,
+				scope: server.scope,
+				status: status?.status ?? 'disconnected',
+				transport: server.config.transport,
+				target,
+				...(status?.status === 'connected'
+					? {toolCount: status.toolCount, tools: status.tools}
+					: {}),
+				...(status?.status === 'failed' ? {error: status.error} : {}),
+			};
+		});
+		for (const status of mcp.servers) {
+			if (mcpConfig.some(server => server.name === status.name)) continue;
+			rows.push({
+				name: status.name,
+				scope: status.scope,
+				status: status.status,
+			});
+		}
+		return rows;
+	}, [mcpConfig, mcp.servers]);
 	const showSlashMenu =
 		slashMenuOpen &&
 		promptEnabled &&
@@ -402,6 +452,21 @@ export default function App() {
 	const slashMenuHeight = slashMenuVisible
 		? getSlashMenuHeight(slashItems, menuWidth, menuLimit)
 		: 0;
+	const mcpMenuVisible = mcpMenuOpen && !permissionPending;
+	// The detail view is taller: header, target, up to five tool rows and the
+	// hint line. The list is its rows plus the hint.
+	const mcpDetailRow =
+		mcpDetailName === null
+			? undefined
+			: mcpRows.find(row => row.name === mcpDetailName);
+	const mcpMenuHeight = mcpMenuVisible
+		? mcpDetailRow === undefined
+			? Math.min(mcpRows.length + 2, menuLimit)
+			: Math.min(
+					3 + Math.min(mcpDetailRow.tools?.length ?? 0, TOOL_ROWS) + 1,
+					menuLimit,
+				)
+		: 0;
 	// The menu is the last thing above the status bar, so it is the one that
 	// owes the gap.
 	const slashMenuGap = slashMenuVisible ? GAP_MENU_STATUS_BAR : 0;
@@ -412,6 +477,7 @@ export default function App() {
 		effortMenuHeight +
 		keyMenuHeight +
 		slashMenuHeight +
+		mcpMenuHeight +
 		slashMenuGap +
 		statusHeight +
 		promptHeight +
@@ -535,6 +601,21 @@ export default function App() {
 		setIsCommand(false);
 	};
 
+	// `/mcp`: the menu re-reads the config on open, so a server added by
+	// `babypanda mcp add` in another terminal shows up without a restart.
+	const openMcpMenu = () => {
+		void loadMcpServers()
+			.then(setMcpConfig)
+			.catch(error =>
+				showClipboardStatus(`MCP config failed: ${String(error)}`),
+			);
+		setMcpMenuOpen(true);
+	};
+
+	const sendMcpAction = (message: Record<string, unknown>) => {
+		socket?.send(JSON.stringify({eventType: WsEventTypes.mcp, ...message}));
+	};
+
 	const onSlashSelect = (value: string) => {
 		setSlashMenuOpen(false);
 		if (value.startsWith('skill:')) {
@@ -633,6 +714,51 @@ export default function App() {
 				setIsCommand(false);
 				setSlashMenuOpen(false);
 				setShowWebKeyPrompt(true);
+				return;
+			}
+			if (token === 'mcp') {
+				// Same grammar as `babypanda mcp ...`: add/remove write the
+				// config through the agent (single writer), connect/disconnect
+				// act on the live session, and a bare /mcp (or /mcp list) opens
+				// the interactive menu.
+				const command = parseMcpCommand(parts.slice(1));
+				switch (command.kind) {
+					case 'list':
+						openMcpMenu();
+						break;
+					case 'add':
+						sendMcpAction({
+							action: 'add',
+							name: command.name,
+							scope: command.scope,
+							config: command.config,
+							force: command.force,
+						});
+						showClipboardStatus(`Adding MCP server "${command.name}"…`);
+						break;
+					case 'remove':
+						sendMcpAction({
+							action: 'remove',
+							name: command.name,
+							...(command.scope !== undefined ? {scope: command.scope} : {}),
+						});
+						showClipboardStatus(`Removing MCP server "${command.name}"…`);
+						break;
+					case 'connect':
+						sendMcpAction({action: 'connect', name: command.name});
+						showClipboardStatus(`Connecting MCP server "${command.name}"…`);
+						break;
+					case 'disconnect':
+						sendMcpAction({action: 'disconnect', name: command.name});
+						showClipboardStatus(`Disconnecting MCP server "${command.name}"…`);
+						break;
+					case 'error':
+						showClipboardStatus(command.message);
+						break;
+				}
+				setPrompt(textValue(''));
+				setIsCommand(false);
+				setSlashMenuOpen(false);
 				return;
 			}
 			try {
@@ -739,6 +865,11 @@ export default function App() {
 		// it. The ETX byte is unambiguous wherever it appears.
 		if (_input.includes('\u0003')) {
 			exit();
+			return;
+		}
+		// The /mcp menu owns the keyboard while it is open (it handles its own
+		// escape), exactly like the slash menu owns up/down/enter.
+		if (mcpMenuOpen) {
 			return;
 		}
 		if (key.tab) {
@@ -1075,9 +1206,9 @@ export default function App() {
 									value={prompt}
 									onChange={onChange}
 									onSubmit={onSubmit}
-									active={focus === 'PromptBox'}
+									active={focus === 'PromptBox' && !mcpMenuOpen}
 									maxHeight={promptHeight}
-									menuOpen={showSlashMenu}
+									menuOpen={showSlashMenu || mcpMenuOpen}
 									onStatus={showClipboardStatus}
 									viewOptions={viewOptions}
 									pendingView={pendingView}
@@ -1107,6 +1238,34 @@ export default function App() {
 					{/* Breathing room between the menu's last row and the status
 					    bar, so a wrapped continuation does not read as part of it. */}
 					{slashMenuGap > 0 && <Box height={slashMenuGap} width="100%" />}
+
+					{mcpMenuVisible && (
+						<Box height={mcpMenuHeight} width="100%">
+							<McpMenu
+								rows={mcpRows}
+								detailName={mcpDetailName}
+								onOpenDetail={setMcpDetailName}
+								onCloseDetail={() => setMcpDetailName(null)}
+								onClose={() => {
+									setMcpMenuOpen(false);
+									setMcpDetailName(null);
+								}}
+								onConnect={name => sendMcpAction({action: 'connect', name})}
+								onDisconnect={name =>
+									sendMcpAction({action: 'disconnect', name})
+								}
+								onRemove={name => {
+									const row = mcpRows.find(item => item.name === name);
+									sendMcpAction({
+										action: 'remove',
+										name,
+										...(row ? {scope: row.scope} : {}),
+									});
+								}}
+								limit={menuLimit}
+							/>
+						</Box>
+					)}
 					{!needsProviderKey && !showWebKeyPrompt && !showChangeKeyBox && (
 						<Box height={statusHeight}>
 							<StatusBar
