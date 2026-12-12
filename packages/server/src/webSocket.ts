@@ -19,6 +19,10 @@ import type {
 } from '@baby-panda/types';
 
 const cwd = process.cwd().replaceAll('/', '-').replace('-', '');
+
+function errorToString(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 const websocketHandler = (c: Context, next: Next) => {
   const sessionId = c.req.query('sessionId');
   if (!sessionId) {
@@ -96,6 +100,12 @@ const websocketHandler = (c: Context, next: Next) => {
           const msg: WsCommonMessage = { eventType: WsEventTypes.compaction, payload };
           wsCollection.get(sessionId)?.send(JSON.stringify(msg));
         };
+        // MCP status pushes: the full state of every configured server, sent
+        // after any connect/disconnect/config change and once on open.
+        const onMcpStatus = (payload: unknown) => {
+          const msg: WsCommonMessage = { eventType: WsEventTypes.mcp, payload };
+          ws.send(JSON.stringify(msg));
+        };
         const onContextUpdate = (state: ReturnType<BabyPandaAgent['getModelState']>) => {
           ws.send(JSON.stringify({ eventType: WsEventTypes.setting, payload: state }));
         };
@@ -113,6 +123,7 @@ const websocketHandler = (c: Context, next: Next) => {
           babyPanda.off(ContentType.tool_result, onToolResult);
           babyPanda.off('skill', onSkillEvent);
           babyPanda.off('compaction', onCompactionEvent);
+          babyPanda.off('mcp', onMcpStatus);
           babyPanda.off('end', onLoopEnd);
           babyPanda.off('error', onError);
           babyPanda.off('context-update', onContextUpdate);
@@ -137,6 +148,7 @@ const websocketHandler = (c: Context, next: Next) => {
         babyPanda.on(ContentType.permission, onAskForPermission);
         babyPanda.on('skill', onSkillEvent);
         babyPanda.on('compaction', onCompactionEvent);
+        babyPanda.on('mcp', onMcpStatus);
         babyPanda.on('end', onLoopEnd);
         babyPanda.on('error', onError);
         babyPanda.on('context-update', onContextUpdate);
@@ -150,6 +162,14 @@ const websocketHandler = (c: Context, next: Next) => {
           JSON.stringify({
             eventType: WsEventTypes.setting,
             payload: babyPanda.getModelState(),
+          }),
+        );
+        // The /mcp menu renders from this push; it is re-sent after every
+        // connect/disconnect/config change.
+        ws.send(
+          JSON.stringify({
+            eventType: WsEventTypes.mcp,
+            payload: { servers: babyPanda.getMcpStatuses() },
           }),
         );
       },
@@ -183,6 +203,56 @@ const websocketHandler = (c: Context, next: Next) => {
             // injectSkill persists the skill row, notifies the CLI itself and
             // only starts the loop when leftover args form a user message
             void agent?.injectSkill(parse.name, parse.args);
+            break;
+          }
+          case WsEventTypes.mcp: {
+            const agent = agentStore.get(sessionId);
+            // Every action either succeeds (the agent pushes the refreshed
+            // status list itself) or fails; a failure is reported on the
+            // dedicated error stream so the CLI renders it like any other
+            // error message.
+            const fail = (error: unknown) => {
+              void logError(LogType.server, cwd, sessionId, 'mcp action failed', error);
+              wsCollection.get(sessionId)?.send(
+                JSON.stringify({
+                  eventType: WsEventTypes.message,
+                  payload: {
+                    role: ContentType.error,
+                    content: `\n[MCP: ${errorToString(error)}]\n`,
+                  },
+                }),
+              );
+            };
+            try {
+              switch (parse.action) {
+                case 'connect': {
+                  await agent!.connectMcpServer(parse.name);
+                  break;
+                }
+                case 'disconnect': {
+                  await agent!.disconnectMcpServer(parse.name);
+                  break;
+                }
+                case 'add': {
+                  if (parse.config === undefined || parse.scope === undefined) {
+                    throw new Error('mcp add needs a scope and a server config');
+                  }
+                  await agent!.addMcpServerConfig({
+                    name: parse.name,
+                    scope: parse.scope,
+                    config: parse.config,
+                    force: parse.force,
+                  });
+                  break;
+                }
+                case 'remove': {
+                  await agent!.removeMcpServerConfig(parse.name, parse.scope);
+                  break;
+                }
+              }
+            } catch (error) {
+              fail(error);
+            }
             break;
           }
           case WsEventTypes.setting: {
