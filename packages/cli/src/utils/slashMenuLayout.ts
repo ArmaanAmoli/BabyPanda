@@ -6,7 +6,9 @@ import {getDisplayWidth, wrapText} from './promptLayout';
  * The menu is a two-column list: the name you type on the left, the sentence
  * explaining it on the right. A description that does not fit on its row wraps
  * onto the rows below it, indented to the description column, rather than being
- * cut — a truncated explanation is worse than a taller one.
+ * cut — a truncated explanation is worse than a taller one. The one exception
+ * is a description taller than the menu's maximum height: it is clipped at the
+ * last visible row and marked with an ellipsis so the menu keeps its cap.
  *
  * Everything is measured in terminal columns and wrapped here rather than left
  * to Ink, so one entry occupies a known number of rows and the app can reserve
@@ -126,10 +128,14 @@ export function resolveNameColumnWidth(
  * Lays every entry out for rendering. The name column is shared by all entries
  * so the descriptions line up, which is what makes the list scannable, and each
  * description is wrapped to the columns that are left.
+ *
+ * When `maxHeight` is set, no entry may occupy more than that many rows. This
+ * keeps an unusually long description from making the menu exceed its cap.
  */
 export function buildSlashMenuLayout(
 	entries: readonly SlashMenuEntry[],
 	availableWidth: number,
+	maxHeight?: number,
 ): SlashMenuLayout {
 	const nameWidth = resolveNameColumnWidth(entries, availableWidth);
 	// The name is cut to the text width, not the column width: cutting it to
@@ -138,10 +144,28 @@ export function buildSlashMenuLayout(
 	const nameTextWidth = Math.max(1, nameWidth - NAME_COLUMN_GAP);
 	const descriptionWidth = Math.max(1, availableWidth - nameWidth);
 
+	const rowLimit = maxHeight == null ? undefined : Math.max(1, maxHeight);
 	const rows = entries.map(entry => {
-		const descriptionLines = wrapText(entry.description, descriptionWidth).map(
-			line => line.text,
-		);
+		const wrappedDescriptionLines = wrapText(
+			entry.description,
+			descriptionWidth,
+		).map(line => line.text);
+		let descriptionLines = wrappedDescriptionLines;
+
+		if (
+			rowLimit != null &&
+			descriptionLines.length > rowLimit &&
+			rowLimit > 0
+		) {
+			descriptionLines = descriptionLines.slice(0, rowLimit);
+			const lastLine = descriptionLines.at(-1);
+			if (lastLine != null) {
+				descriptionLines[descriptionLines.length - 1] = truncateToWidth(
+					lastLine + ELLIPSIS,
+					descriptionWidth,
+				);
+			}
+		}
 
 		return {
 			value: entry.value,
@@ -169,7 +193,7 @@ export function getSlashMenuHeight(
 	availableWidth: number,
 	limit: number,
 ): number {
-	const {rowHeights} = buildSlashMenuLayout(entries, availableWidth);
+	const {rowHeights} = buildSlashMenuLayout(entries, availableWidth, limit);
 	const total = rowHeights.reduce((sum, height) => sum + height, 0);
 	return Math.max(0, Math.min(total, limit));
 }

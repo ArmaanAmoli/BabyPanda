@@ -168,6 +168,18 @@ describe('buildSlashMenuLayout', () => {
 		expect(rowHeights[0]).toBe(1);
 		expect(rowHeights[1]).toBeGreaterThan(1);
 	});
+
+	test('a maximum height clips a long description and marks the cut', () => {
+		const {rows, rowHeights} = buildSlashMenuLayout(
+			[entry('advisor', LONG)],
+			40,
+			2,
+		);
+
+		expect(rows[0]!.descriptionLines).toHaveLength(2);
+		expect(rows[0]!.descriptionLines.at(-1)).toContain('…');
+		expect(rowHeights).toEqual([2]);
+	});
 });
 
 describe('getSlashMenuHeight', () => {
