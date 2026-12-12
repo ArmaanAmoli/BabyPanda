@@ -39,7 +39,8 @@
     "services/**/*.ts",
     "test/**/*.ts",
     "utils/**/*.ts",
-    "../utils/text-imports.d.ts"
+    "../utils/text-imports.d.ts",
+    "mcp/**/*.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }
