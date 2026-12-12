@@ -21,6 +21,25 @@ export const GAP_CHAT_BOX_PROMPT_BOX = 1;
 export const GAP_MENU_STATUS_BAR = 1;
 
 /**
+ * Largest number of terminal rows a command menu may occupy.
+ *
+ * This is a hard cap rather than merely the space currently available: a
+ * long list must not take over the terminal even when the prompt, status bar,
+ * and chat area would leave enough room for it.
+ */
+export const MAX_COMMAND_MENU_HEIGHT = 10;
+
+/**
+ * Command-menu row budget for a host with `availableHeight` rows to give.
+ *
+ * The available space keeps the menu inside its host; the shared maximum
+ * keeps it from taking over the terminal when that host has plenty of room.
+ */
+export function getCommandMenuMaxHeight(availableHeight: number): number {
+	return Math.max(1, Math.min(MAX_COMMAND_MENU_HEIGHT, availableHeight));
+}
+
+/**
  * Terminal columns the prompt box occupies: the app column less the one column
  * its scrollbar permanently reserves.
  *

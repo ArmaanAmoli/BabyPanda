@@ -15,7 +15,7 @@ import {Readable} from 'node:stream';
 import {render as inkRender, useStdin} from 'ink';
 import {SlashCommandMenu} from './commandMenu';
 import {TerminalProvider} from '../context/Terminal';
-import {getInputColumnWidth} from '../layout';
+import {getInputColumnWidth, MAX_COMMAND_MENU_HEIGHT} from '../layout';
 import type {SlashMenuEntry} from '../utils/slashMenuLayout';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -278,6 +278,49 @@ describe('slash command menu', () => {
 		// fit is left out whole rather than being split across the fold.
 		expect(lines.length).toBeGreaterThan(0);
 		expect(lines.length).toBeLessThanOrEqual(3);
+
+		instance.unmount();
+	});
+
+	test('the shared maximum keeps a long list from taking over the terminal', async () => {
+		const items = Array.from({length: 30}, (_, index) => ({
+			name: `command-${index}`,
+			description: 'a command',
+			value: `command:${index}`,
+		}));
+		const {instance, rows} = await renderMenu({items});
+
+		expect(rows().length).toBe(MAX_COMMAND_MENU_HEIGHT);
+
+		instance.unmount();
+	});
+
+	test('a host cannot raise the menu above the shared maximum', async () => {
+		const items = Array.from({length: 30}, (_, index) => ({
+			name: `command-${index}`,
+			description: 'a command',
+			value: `command:${index}`,
+		}));
+		const {instance, rows} = await renderMenu({items, limit: 100});
+
+		expect(rows().length).toBe(MAX_COMMAND_MENU_HEIGHT);
+
+		instance.unmount();
+	});
+
+	test('a description longer than the menu budget is clipped to that budget', async () => {
+		const items = [
+			{
+				name: 'long-description',
+				description: 'words '.repeat(200),
+				value: 'command:long-description',
+			},
+		];
+		const {instance, rows} = await renderMenu({items});
+
+		const lines = rows();
+		expect(lines.length).toBe(MAX_COMMAND_MENU_HEIGHT);
+		expect(lines.at(-1)).toContain('…');
 
 		instance.unmount();
 	});

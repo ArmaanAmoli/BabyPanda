@@ -3,7 +3,11 @@ import {Box, Text, useInput} from 'ink';
 import type {ProviderInfo} from '../services/requests';
 import {InlineInput} from './promptBox';
 import {useTerminal} from '../hooks/useTerminal';
-import {getInputColumnWidth} from '../layout';
+import {
+	getCommandMenuMaxHeight,
+	getInputColumnWidth,
+	MAX_COMMAND_MENU_HEIGHT,
+} from '../layout';
 import {MENU_COMMAND, MENU_DESCRIPTION, MENU_ROW_HIGHLIGHT} from '../theme';
 import {
 	buildSlashMenuLayout,
@@ -19,8 +23,10 @@ import {
  * entry tinted across its full width.
  *
  * A description that does not fit on its row wraps onto the rows below it,
- * indented to the description column, so nothing is cut off. An entry therefore
- * owns as many terminal rows as its description needs.
+ * indented to the description column, so it is not cut off. An entry therefore
+ * owns as many terminal rows as its description needs, up to the menu's
+ * maximum height; a description taller than the whole menu is marked with an
+ * ellipsis.
  *
  * It sits directly under the prompt box, whose bottom rule separates the two,
  * and it owns up/down/enter while it is open — the prompt box keeps only the
@@ -29,13 +35,17 @@ import {
 export function SlashCommandMenu({
 	items,
 	onSelect,
-	limit,
+	limit = MAX_COMMAND_MENU_HEIGHT,
 	width: widthProp,
 	isFocused = true,
 }: {
 	items: SlashMenuEntry[];
 	onSelect: (value: string) => void;
-	/** Terminal rows the menu may occupy; defaults to the whole list. */
+	/**
+	 * Terminal rows available to the menu. The shared maximum is applied on
+	 * top of this, so a generous host cannot let the list take over the
+	 * terminal.
+	 */
 	limit?: number;
 	/**
 	 * Terminal columns the menu occupies. Defaults to the input column width,
@@ -48,7 +58,7 @@ export function SlashCommandMenu({
 }) {
 	const terminal = useTerminal();
 	const width = widthProp ?? getInputColumnWidth(terminal.columns);
-	const rowBudget = Math.max(1, limit ?? Number.MAX_SAFE_INTEGER);
+	const rowBudget = getCommandMenuMaxHeight(limit);
 
 	// A filtered list is a different list, so the highlight starts at its top
 	// again. Keeping the list beside the index is what tells the two apart
@@ -57,8 +67,8 @@ export function SlashCommandMenu({
 	const selectedIndex = selection.items === items ? selection.index : 0;
 
 	const layout = React.useMemo(
-		() => buildSlashMenuLayout(items, width),
-		[items, width],
+		() => buildSlashMenuLayout(items, width, rowBudget),
+		[items, width, rowBudget],
 	);
 
 	// Only the entries that fit in the row budget are drawn, and the window
