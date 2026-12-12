@@ -6,6 +6,7 @@ import {
 	GAP_CHAT_BOX_PROMPT_BOX,
 	GAP_MENU_STATUS_BAR,
 	PADDING_APP,
+	getCommandMenuMaxHeight,
 	getInputColumnWidth,
 } from './layout';
 import {getPromptLineCount, getPromptWrapWidth} from './utils/promptLayout';
@@ -347,8 +348,7 @@ export default function App() {
 		pendingPermissionMessages.length > 0
 			? Math.min(permissionContentHeight, permissionMaxHeight)
 			: 0;
-	const setupLimit = Math.max(
-		1,
+	const setupLimit = getCommandMenuMaxHeight(
 		rows - statusHeight - promptHeight - activityHeight - 2,
 	);
 	// Every menu is measured at the width it draws at, because its height is
@@ -373,8 +373,7 @@ export default function App() {
 	// Both change-key boxes carry a title, an escape hint and the input, so
 	// they need 5 rows (the first-run provider setup box stays at 4).
 	const changeKeyHeight = showChangeKeyBox ? 5 : 0;
-	const menuLimit = Math.max(
-		1,
+	const menuLimit = getCommandMenuMaxHeight(
 		rows -
 			statusHeight -
 			promptHeight -

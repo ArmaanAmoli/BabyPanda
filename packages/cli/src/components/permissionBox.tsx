@@ -9,7 +9,7 @@ import {
 	WsEventTypes,
 } from '@baby-panda/types';
 import {getDisplayWidth, wrapText} from '../utils/promptLayout';
-import {getInputColumnWidth} from '../layout';
+import {getInputColumnWidth, MAX_COMMAND_MENU_HEIGHT} from '../layout';
 import {PERMISSION_BORDER} from '../theme';
 import {SlashCommandMenu} from './commandMenu';
 import {
@@ -78,7 +78,7 @@ export function getPermissionBoxHeight(content: string, width: number): number {
 	const optionRows = getSlashMenuHeight(
 		items,
 		contentWidth,
-		Number.MAX_SAFE_INTEGER,
+		MAX_COMMAND_MENU_HEIGHT,
 	);
 
 	return commandLines + optionRows + BOX_CHROME_ROWS;
@@ -222,6 +222,7 @@ export function PermissionBox() {
 							<SlashCommandMenu
 								items={items}
 								width={contentWidth}
+								limit={MAX_COMMAND_MENU_HEIGHT}
 								onSelect={handleSelect}
 							/>
 						</Box>
