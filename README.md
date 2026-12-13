@@ -182,18 +182,19 @@ is still required for the intended interactive experience.
 BabyPanda also installs a set of commands that run outside the terminal UI and
 talk to the same local database:
 
-| Command                            | What it does                                         |
-| ---------------------------------- | ---------------------------------------------------- |
-| `babypanda`                        | Pick a session in this directory, or start a new one |
-| `babypanda new`                    | Start a new session without picking one              |
-| `babypanda <session-id>`           | Open an existing session                             |
-| `babypanda open <session-id>`      | Open an existing session (explicit form)             |
-| `babypanda open`                   | Pick a session in this directory                     |
-| `babypanda list`                   | List the sessions in the current directory           |
-| `babypanda delete <session-id>...` | Delete sessions in the current directory             |
-| `babypanda install`                | Register `babypanda` on this computer                |
-| `babypanda uninstall`              | Remove that registration                             |
-| `babypanda help`                   | Show the usage summary                               |
+| Command                            | What it does                                          |
+| ---------------------------------- | ----------------------------------------------------- |
+| `babypanda`                        | Pick a session in this directory, or start a new one  |
+| `babypanda new`                    | Start a new session without picking one               |
+| `babypanda <session-id>`           | Open an existing session                              |
+| `babypanda open <session-id>`      | Open an existing session (explicit form)              |
+| `babypanda open`                   | Pick a session in this directory                      |
+| `babypanda list`                   | List the sessions in the current directory            |
+| `babypanda delete <session-id>...` | Delete sessions in the current directory              |
+| `babypanda mcp ...`                | Manage external MCP servers (`add`, `remove`, `list`) |
+| `babypanda install`                | Register `babypanda` on this computer                 |
+| `babypanda uninstall`              | Remove that registration                              |
+| `babypanda help`                   | Show the usage summary                                |
 
 Register the command once, then use it from any directory:
 
