@@ -100,8 +100,13 @@ export async function executeSubAgentCall({
   };
 
   // Announce the run before any await that can fail, so the CLI always sees a
-  // matching pair of start/end events.
-  emitSubAgent('start', { prompt: args.data.prompt });
+  // matching pair of start/end events. Carry the model and effort so the
+  // frontend can label the run.
+  emitSubAgent('start', {
+    prompt: args.data.prompt,
+    model: args.data.model,
+    reasoningEffort: args.data.reasoningEffort,
+  });
   try {
     // Import lazily: the subagent extends the base agent, so a static import
     // would evaluate the subclass before the base class binding is initialized.

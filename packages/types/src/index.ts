@@ -622,6 +622,10 @@ export const SubAgentEventSchema = z.object({
   ]),
   /** `start` only: the full instructions the subagent was given. */
   prompt: z.string().optional(),
+  /** `start` only: the model the subagent runs on. */
+  model: z.string().optional(),
+  /** `start` only: the reasoning effort for the subagent run. */
+  reasoningEffort: z.enum(ReasoningEffort).optional(),
   /** `content`, `reasoning_content` and `error` payloads. */
   content: z.string().optional(),
   /** `tool_call` only. */

@@ -66,6 +66,8 @@ const SUBAGENT: SubAgentState = {
 	callId: 'call-1',
 	name: 'auth-map',
 	purpose: 'Explore',
+	model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+	reasoningEffort: 'low',
 	prompt: 'Map the auth flow.',
 	status: 'done',
 	messages: [
@@ -161,12 +163,14 @@ async function renderView(subagent: SubAgentState = SUBAGENT) {
 }
 
 describe('SubAgentView', () => {
-	test('the header names the run, its purpose and its outcome', async () => {
+	test('the header names the run, its purpose, model, effort and its outcome', async () => {
 		const {instance, text} = await renderView();
 		const firstRow = text().split('\n')[0]!;
 
 		expect(firstRow).toContain('auth-map');
 		expect(firstRow).toContain('Explore');
+		expect(firstRow).toContain('nvidia/nemotron-3.5-super-vl-120b-a12b');
+		expect(firstRow).toContain('low');
 		expect(firstRow).toContain('done');
 
 		instance.unmount();
