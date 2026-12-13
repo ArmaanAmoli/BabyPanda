@@ -1,6 +1,7 @@
 import {deleteSessionsCommand} from './deleteSessions';
 import {installCommand, uninstallCommand} from './install';
 import {listSessionsCommand} from './listSessions';
+import {mcpCommand} from './mcp';
 import {resolveSessionToOpen} from './openSession';
 import {printUsage} from './usage';
 
@@ -255,6 +256,12 @@ export async function dispatchSystemCommand(
 					force: parsed.switches['force'],
 				}),
 			};
+		}
+
+		case 'mcp': {
+			// The mcp grammar (repeatable -e/--header, the `--` command
+			// separator) has its own parser, shared with the TUI's /mcp.
+			return {kind: 'exit', code: await mcpCommand(rest)};
 		}
 
 		default: {

@@ -17,6 +17,7 @@ import {
   ViewImageCallSchema,
   ToolError,
   Role,
+  parseMcpToolName,
   type ToolName,
   type UserPermission,
   type UserMessage,
@@ -497,6 +498,17 @@ export class ToolExecutor {
           }
         }
         default: {
+          // External MCP tools arrive as mcp__<server>__<tool>; anything else
+          // is genuinely unknown.
+          const mcp = parseMcpToolName(name);
+          if (mcp) {
+            const result = await this.parent.callMcpTool(mcp.server, mcp.tool, args);
+            return {
+              content: result.content,
+              success: result.success,
+              ...(result.error !== undefined ? { error: result.error } : {}),
+            };
+          }
           const message = `Unknown tool: ${String(name)}`;
           return { content: message, success: false, error: message };
         }

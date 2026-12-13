@@ -15,6 +15,7 @@ exactly what the UI sees.
 | `babypanda delete <session-id>...` | Delete sessions in the current directory              |
 | `babypanda install`                | Register `babypanda` on this computer                 |
 | `babypanda uninstall`              | Remove that registration                              |
+| `babypanda mcp`                    | Manage external MCP servers (same as `mcp list`)      |
 | `babypanda help`                   | Show the usage summary                                |
 
 Every command exits `0` on success and `1` on failure, so they compose in
@@ -192,6 +193,47 @@ Delete these sessions? [y/N]
 
 `--yes` (`-y`) skips the prompt. Without it, a non-interactive stdin is refused
 rather than assumed, so a script cannot wipe a directory's history by accident.
+
+## MCP servers
+
+`babypanda mcp` manages external MCP servers. Configuration lives in two files,
+both in the standard `mcpServers` JSON format:
+
+- **global**: `~/.babypanda/mcp.json` — available in every project
+- **local**: `<project>/.babypanda/mcp.json` — this project only
+
+The effective configuration is the merge of both, with the local scope winning
+on a name conflict.
+
+```bash
+# a local stdio server (everything after -- is the command, verbatim)
+babypanda mcp add playwright -e DEBUG="pw:mcp*" -- npx @playwright/mcp@latest --headless
+
+# a remote (streamable HTTP) server, with a static auth header
+babypanda mcp add linear --header 'Authorization: Bearer token' https://mcp.linear.app/mcp
+
+# scope: global (default) or local
+babypanda mcp add project-db --scope local -- npx @project/db-mcp
+
+# overwrite an existing entry
+babypanda mcp add playwright --force -- npx @playwright/mcp@latest
+
+# remove from one scope, or from every scope when none is given
+babypanda mcp remove playwright --scope local
+babypanda mcp remove playwright
+
+# list: a table, or JSON for scripts
+babypanda mcp list
+babypanda mcp list --json
+```
+
+`add` refuses a name that already exists in the target scope unless `--force`
+is passed. `remove` reports which scopes it changed and fails when the name is
+not configured anywhere.
+
+These commands only manage the configuration files. Connecting a server to a
+session — and seeing its live status — happens inside the terminal UI with
+`/mcp`.
 
 ## Environment variables
 

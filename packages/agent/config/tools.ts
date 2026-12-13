@@ -486,3 +486,9 @@ export const baseTools: ModelTool[] = [
     },
   },
 ];
+
+/**
+ * Names of the built-in tools, derived from the single source of truth above
+ * so the two can never drift apart.
+ */
+export const BASE_TOOL_NAMES: string[] = baseTools.map((tool) => tool.function.name);

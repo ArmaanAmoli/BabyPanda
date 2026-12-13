@@ -5,12 +5,12 @@
     "type-check": "tsc --noEmit"
   },
   "devDependencies": {
-    "@baby-panda/types": "workspace:*",
     "@types/bun": "^1.4.2"
   },
   "private": true,
   "type": "module",
   "dependencies": {
+    "@baby-panda/types": "workspace:*",
     "gray-matter": "^4.0.3"
   }
 }

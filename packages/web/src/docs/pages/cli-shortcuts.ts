@@ -133,6 +133,21 @@ const page: DocPage = {
       title: 'TODO — `j`/`k` and `1`–`9` are not implemented',
       text: '`docs/shortcut.md` documents `j`/`k` and the number keys `1`–`9` as menu bindings. They are not: `SlashCommandMenu` handles only `upArrow`, `downArrow` and `return`, and nothing else in `packages/cli/src` reads those keys. Until they are added, use the arrow keys.',
     },
+    {
+      kind: 'p',
+      text: 'The `/mcp` menu is its own single-column list, not the shared two-column component, and it adds two keys to the arrows and `Esc`:',
+    },
+    {
+      kind: 'table',
+      head: ['Key', 'Action'],
+      rows: [
+        ['`↑` / `↓`', 'Move the selection (and scroll the tool list in the detail view)'],
+        ['`Enter`', 'Open the detail view for the selected server'],
+        ['`c`', 'Connect the selected server, or disconnect it when it is connected'],
+        ['`x`', 'Remove the server from its config — the list updates immediately'],
+        ['`Esc`', 'Back out of the detail view, then close the menu'],
+      ],
+    },
     { kind: 'heading', level: 2, text: 'Permission prompt' },
     {
       kind: 'p',

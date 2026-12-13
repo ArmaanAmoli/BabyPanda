@@ -29,6 +29,7 @@ const page: DocPage = {
         ['`babypanda delete <session-id>...`', 'Delete sessions in the current directory'],
         ['`babypanda install`', 'Register `babypanda` on this computer'],
         ['`babypanda uninstall`', 'Remove that registration'],
+        ['`babypanda mcp ...`', 'Manage external MCP servers (`add`, `remove`, `list`)'],
         ['`babypanda help`', 'Show the usage summary'],
       ],
     },
@@ -96,6 +97,32 @@ const page: DocPage = {
         ['`uninstall`', '`--dir <path>`', 'Remove the registration from `<path>`'],
         ['`uninstall`', '`--force`, `-f`', 'Remove a registration that is not ours'],
       ],
+    },
+    { kind: 'heading', level: 2, text: 'MCP servers' },
+    {
+      kind: 'p',
+      text: '`babypanda mcp` manages external MCP servers. Configuration lives in two files, both in the standard `mcpServers` JSON format: `~/.babypanda/mcp.json` (global, available in every project) and `<project>/.babypanda/mcp.json` (local, this project only). The effective configuration is the merge of both, with the local scope winning on a name conflict.',
+    },
+    {
+      kind: 'code',
+      lang: 'bash',
+      code: '# a local stdio server (everything after -- is the command, verbatim)\nbabypanda mcp add playwright -e DEBUG="pw:mcp*" -- npx @playwright/mcp@latest --headless\n\n# a remote (streamable HTTP) server, with a static auth header\nbabypanda mcp add linear --header \'Authorization: Bearer token\' https://mcp.linear.app/mcp\n\n# scope: global (default) or local\nbabypanda mcp add project-db --scope local -- npx @project/db-mcp\n\n# overwrite an existing entry\nbabypanda mcp add playwright --force -- npx @playwright/mcp@latest\n\n# remove from one scope, or from every scope when none is given\nbabypanda mcp remove playwright --scope local\nbabypanda mcp remove playwright\n\n# list: a table, or JSON for scripts\nbabypanda mcp list\nbabypanda mcp list --json',
+    },
+    {
+      kind: 'list',
+      items: [
+        '`-e KEY=VALUE` adds an environment variable to a stdio server; repeat it for more than one.',
+        "`--header 'Name: Value'` adds a header to a remote server; repeat it for more than one.",
+        '`--scope global|local` picks the config file; the default is `global`.',
+        '`--force` (`-f`) overwrites an existing entry in the target scope. Without it, `add` refuses a name that already exists there.',
+        'Server names are 1–64 characters of letters, digits, hyphens and underscores, and must start with a letter or a digit.',
+        '`remove` reports which scopes it changed and fails when the name is configured nowhere.',
+        'A bare `babypanda mcp` is the same as `babypanda mcp list`.',
+      ],
+    },
+    {
+      kind: 'p',
+      text: 'These commands only manage the configuration files. Connecting a server to a session — and seeing its live status — happens inside the terminal UI with `/mcp` (see Slash commands). `connect` and `disconnect` are deliberately not available here: a connection lives in the running session, so `babypanda mcp connect` prints a hint to use `/mcp` instead.',
     },
     { kind: 'heading', level: 2, text: 'Environment variables' },
     {

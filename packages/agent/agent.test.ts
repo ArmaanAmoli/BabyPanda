@@ -1,6 +1,6 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { describe, expect, mock, test, beforeEach } from 'bun:test';
 import { Readable } from 'node:stream';
-import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -11,12 +11,16 @@ import {
   type SubAgentEvent,
 } from '@baby-panda/types';
 import { ProvidersEnum } from './config/models';
+import { McpConnectionManager } from './mcp/connectionManager';
 
 const persistedMessages: { sessionId: string; content: string; role: Role }[] = [];
 const createdSessions: { id: string; parentSessionId?: string }[] = [];
 const deletedSessions: string[] = [];
 /** Every `subagent` event the parent agent emitted, in order. */
 const subAgentEvents: SubAgentEvent[] = [];
+const sessionUpdates: { sessionId: string; values: Record<string, unknown> }[] = [];
+// The session row getSession returns; MCP tests set `mcpServers` on it.
+let sessionRow: Record<string, unknown> = { messagesCount: 0 };
 let failNextSubagentSessionCreation = false;
 
 // The agent module graph opens a real SQLite database at import time through
@@ -44,8 +48,11 @@ mock.module('@baby-panda/db', () => ({
   addProvider: async () => ({}),
   getProviders: async () => [],
   getSessions: async () => [],
-  updateSession: async () => ({}),
-  getSession: async () => [{ messagesCount: 0 }],
+  updateSession: async (sessionId: string, values: Record<string, unknown>) => {
+    sessionUpdates.push({ sessionId, values });
+    return {};
+  },
+  getSession: async () => [sessionRow],
   getSessionsByProjectDirectory: async () => [],
   renameSession: async () => ({}),
   getSessionName: async () => null,
@@ -1083,6 +1090,226 @@ describe('view_image tool', () => {
       expect(sent[0]!.tools?.some((tool) => tool.function?.name === 'view_image')).toBe(false);
     } finally {
       server.stop();
+    }
+  });
+});
+
+describe('MCP connections', () => {
+  /** A stub MCP session: one tool, one canned outcome, records its calls. */
+  class FakeMcpSession {
+    static sessions: FakeMcpSession[] = [];
+    closed = false;
+    calls: { name: string; arguments: Record<string, unknown> }[] = [];
+    async listTools() {
+      return {
+        tools: [
+          {
+            name: 'do_thing',
+            description: 'does a thing',
+            inputSchema: { type: 'object', properties: {} },
+          },
+        ],
+      };
+    }
+    async callTool(params: { name: string; arguments: Record<string, unknown> }) {
+      this.calls.push(params);
+      return { content: [{ type: 'text', text: 'done' }] };
+    }
+    async close() {
+      this.closed = true;
+    }
+  }
+
+  /** Replaces the agent's connection manager with one on the stub factory. */
+  function stubMcpManager(agent: InstanceType<typeof BabyPandaAgent>) {
+    FakeMcpSession.sessions = [];
+    const manager = new McpConnectionManager(async () => {
+      const session = new FakeMcpSession();
+      FakeMcpSession.sessions.push(session);
+      return session;
+    });
+    (agent as unknown as { mcp: McpConnectionManager }).mcp = manager;
+    return manager;
+  }
+
+  /** A temp project directory holding a local MCP config. */
+  function localConfigDir(servers: Record<string, unknown>): string {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-mcp-'));
+    mkdirSync(join(dir, '.babypanda'), { recursive: true });
+    writeFileSync(
+      join(dir, '.babypanda', 'mcp.json'),
+      JSON.stringify({ mcpServers: servers }, null, 2),
+    );
+    return dir;
+  }
+
+  const stdioEntry = { command: 'node', args: ['server.js'], env: {} };
+
+  beforeEach(() => {
+    sessionUpdates.length = 0;
+    sessionRow = { messagesCount: 0 };
+  });
+
+  test('init reconnects the persisted set and prunes servers gone from the config', async () => {
+    const dir = localConfigDir({ kept: stdioEntry });
+    const previousCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      sessionRow = {
+        messagesCount: 0,
+        mcpServers: JSON.stringify([
+          { name: 'kept', scope: 'local' },
+          { name: 'gone', scope: 'local' },
+        ]),
+      };
+      const agent = new BabyPandaAgent(
+        { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+        'test-session-mcp-restore',
+      );
+      const manager = stubMcpManager(agent);
+      // The restore step of init(), driven directly: a full init() also walks
+      // the instruction files up from cwd, which never terminates for a
+      // temporary directory outside the home directory.
+      await (
+        agent as unknown as { restoreMcpConnections: () => Promise<void> }
+      ).restoreMcpConnections();
+
+      // The configured server is connected again; the pruned one is not.
+      expect(manager.isConnected('kept')).toBe(true);
+      expect(manager.isConnected('gone')).toBe(false);
+      // The prune is persisted: the session row no longer names the server
+      // that is no longer configured.
+      const pruneUpdate = sessionUpdates.find((update) =>
+        JSON.stringify(update.values['mcpServers']).includes('kept'),
+      );
+      expect(pruneUpdate).toBeDefined();
+      expect(JSON.parse(pruneUpdate!.values['mcpServers'] as string)).toEqual([
+        { name: 'kept', scope: 'local' },
+      ]);
+      // Status reflects both: connected, and nothing left of the gone server.
+      const statuses = agent.getMcpStatuses();
+      expect(statuses.find((status) => status.name === 'kept')?.status).toBe('connected');
+      expect(statuses.some((status) => status.name === 'gone')).toBe(false);
+    } finally {
+      process.chdir(previousCwd);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a session with no stored connections connects nothing', async () => {
+    const dir = localConfigDir({ kept: stdioEntry });
+    const previousCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      sessionRow = { messagesCount: 0, mcpServers: null };
+      const agent = new BabyPandaAgent(
+        { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+        'test-session-mcp-empty',
+      );
+      const manager = stubMcpManager(agent);
+      await (
+        agent as unknown as { restoreMcpConnections: () => Promise<void> }
+      ).restoreMcpConnections();
+      expect(manager.getConnectedNames()).toEqual([]);
+      expect(sessionUpdates).toHaveLength(0);
+    } finally {
+      process.chdir(previousCwd);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('connect/disconnect persist the connected set on the session row', async () => {
+    const dir = localConfigDir({ kept: stdioEntry });
+    const previousCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const agent = new BabyPandaAgent(
+        { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+        'test-session-mcp-toggle',
+      );
+      const manager = stubMcpManager(agent);
+
+      await agent.connectMcpServer('kept');
+      expect(manager.isConnected('kept')).toBe(true);
+      expect(JSON.parse(sessionUpdates.at(-1)!.values['mcpServers'] as string)).toEqual([
+        { name: 'kept', scope: 'local' },
+      ]);
+
+      await agent.disconnectMcpServer('kept');
+      expect(manager.isConnected('kept')).toBe(false);
+      expect(JSON.parse(sessionUpdates.at(-1)!.values['mcpServers'] as string)).toEqual([]);
+
+      // Connecting an unconfigured server fails without touching the row.
+      const before = sessionUpdates.length;
+      await expect(agent.connectMcpServer('nope')).rejects.toThrow('not configured');
+      expect(sessionUpdates).toHaveLength(before);
+    } finally {
+      process.chdir(previousCwd);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a connected server advertises its tools to the model on the next turn', async () => {
+    const dir = localConfigDir({ kept: stdioEntry });
+    const previousCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const agent = new BabyPandaAgent(
+        { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+        'test-session-mcp-tools',
+      );
+      stubMcpManager(agent);
+      await agent.connectMcpServer('kept');
+
+      const sentTools: { function?: { name?: string } }[][] = [];
+      agent.client.chatCompletion = (async (
+        _messages: unknown,
+        _model: unknown,
+        _provider: unknown,
+        _effort: unknown,
+        tools: { function?: { name?: string } }[],
+      ) => {
+        sentTools.push(tools);
+        return {
+          response: {
+            data: Readable.from([
+              'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+              'data: [DONE]\n\n',
+            ]),
+          },
+          systemError: false,
+        };
+      }) as unknown as typeof agent.client.chatCompletion;
+
+      await agent.message({ role: Role.user, content: 'hi' });
+
+      expect(sentTools.length).toBeGreaterThan(0);
+      const names = sentTools[0]!.map((tool) => tool.function?.name);
+      expect(names).toContain('mcp__kept__do_thing');
+      // The builtin tools are still there.
+      expect(names).toContain('shell');
+    } finally {
+      process.chdir(previousCwd);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a tool call for a disconnected server returns an error result', async () => {
+    const dir = localConfigDir({ kept: stdioEntry });
+    const previousCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const agent = new BabyPandaAgent(
+        { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+        'test-session-mcp-call',
+      );
+      stubMcpManager(agent);
+      const result = await agent.callMcpTool('kept', 'do_thing', {});
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('MCP server "kept" is not connected');
+    } finally {
+      process.chdir(previousCwd);
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

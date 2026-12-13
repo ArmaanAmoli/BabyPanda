@@ -24,6 +24,24 @@ import {
   wrapSkillContent,
   writeSkill,
 } from './src/skill/skill';
+import {
+  loadMcpServers,
+  getMcpServer,
+  addMcpServer,
+  removeMcpServer,
+  mcpConfigPaths,
+  McpServerNameSchema,
+  McpConfigCorruptError,
+  McpServerExistsError,
+  McpServerNotFoundError,
+} from './src/mcp/store';
+export type {
+  McpScope,
+  McpDirs,
+  McpServerConfig,
+  ConfiguredMcpServer,
+  AddMcpServerInput,
+} from './src/mcp/store';
 export type { SkillFile, SkillSource } from './src/skill/skill';
 export {
   logError,
@@ -46,4 +64,13 @@ export {
   applySkillArguments,
   wrapSkillContent,
   writeSkill,
+  loadMcpServers,
+  getMcpServer,
+  addMcpServer,
+  removeMcpServer,
+  mcpConfigPaths,
+  McpServerNameSchema,
+  McpConfigCorruptError,
+  McpServerExistsError,
+  McpServerNotFoundError,
 };

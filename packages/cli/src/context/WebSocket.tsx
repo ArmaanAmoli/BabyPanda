@@ -15,9 +15,11 @@ import {
 	SkillEventPayloadSchema,
 	CompactionEventPayloadSchema,
 	SubAgentEventSchema,
+	McpStatusPayloadSchema,
 	WsToolCallRequestSchema,
 	WsToolResultEventSchema,
 } from '@baby-panda/types';
+import {useMcp} from './McpContext';
 import usePendingPermissionMessages from '../hooks/usePendingPermissionMessages';
 import {useToolCalls} from '../hooks/useToolCalls';
 import {takePendingSkillMessage} from '../utils/pendingSkillMessages';
@@ -49,6 +51,7 @@ export function SocketProvider({children}: ReactChildPropInterface) {
 	const permissions = usePendingPermissionMessages();
 	const {clearToolCalls} = useToolCalls();
 	const {ingest: ingestSubAgentEvent} = useSubAgents();
+	const mcp = useMcp();
 	useEffect(() => {
 		let isMounted = true;
 		const url = new URL(`ws://localhost:${getServerPort()}/ws`);
@@ -220,6 +223,24 @@ export function SocketProvider({children}: ReactChildPropInterface) {
 									sessionId,
 									`invalid subagent payload: ${JSON.stringify(payload)}`,
 									parsedSubAgent.error,
+								);
+							}
+							break;
+						}
+						case WsEventTypes.mcp: {
+							// The full MCP status list, pushed on open and after
+							// every connect/disconnect/config change: the /mcp
+							// menu renders exactly this.
+							const parsedStatus = McpStatusPayloadSchema.safeParse(payload);
+							if (parsedStatus.success) {
+								mcp.setServers(parsedStatus.data.servers);
+							} else {
+								await logError(
+									LogType.cli,
+									projectName,
+									sessionId,
+									`invalid mcp payload: ${JSON.stringify(payload)}`,
+									parsedStatus.error,
 								);
 							}
 							break;

@@ -295,4 +295,13 @@ export const migrations: Migration[] = [
       `UPDATE \`session\` SET \`last_active_at\` = \`created_at\` WHERE \`last_active_at\` IS NULL;`,
     ],
   },
+  {
+    name: '20261201090000_session_mcp_servers',
+    statements: [
+      // JSON array of {name, scope}: the MCP servers this session has
+      // connected. Nullable, so sessions created before the column existed
+      // simply have no stored connections.
+      `ALTER TABLE \`session\` ADD \`mcp_servers\` text;`,
+    ],
+  },
 ];

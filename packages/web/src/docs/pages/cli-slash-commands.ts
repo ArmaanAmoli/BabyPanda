@@ -26,6 +26,10 @@ const page: DocPage = {
         ['`/api-key`', 'Change the saved Nvidia or Exa API key'],
         ['`/web-api-keys`', 'Add or change the Exa key for web search'],
         ['`/rename-session`', 'Rename this session'],
+        [
+          '`/mcp`',
+          'Manage external MCP servers: opens the menu; also `/mcp add …`, `/mcp remove …`, `/mcp connect …`, `/mcp disconnect …`',
+        ],
         ['`/<skill-name> <args>`', 'Activate a skill, with optional arguments'],
       ],
     },
@@ -93,6 +97,32 @@ const page: DocPage = {
     {
       kind: 'p',
       text: 'The name must be 1–64 characters with no control characters, and unique inside the directory. Renaming frees the old number, so the next new session in that directory reuses it.',
+    },
+    { kind: 'heading', level: 2, text: '/mcp' },
+    {
+      kind: 'p',
+      text: 'A bare `/mcp` (or `/mcp list`) opens the MCP menu: one row per configured server with its live status — `connected · N tools`, `failed · <error>`, `disconnected`, or `not configured` — merged from the config files and the status the agent pushes after every change.',
+    },
+    {
+      kind: 'list',
+      items: [
+        '`↑` / `↓` move the selection, `Enter` opens the detail view for the selected server.',
+        '`c` connects the server (or disconnects it when it is connected).',
+        '`x` removes the server from its config — the list updates as soon as the removal lands.',
+        '`Escape` backs out of the detail view first, then closes the menu.',
+      ],
+    },
+    {
+      kind: 'p',
+      text: 'The detail view shows the server’s scope, transport, target (command line or URL) and its discovered tools, five rows at a time with the arrow keys scrolling. A tool is a listing, not an action: `Enter` on a tool does nothing.',
+    },
+    {
+      kind: 'p',
+      text: "The same grammar as `babypanda mcp` works inline: `/mcp add <name> [--scope global|local] [-e KEY=VALUE]… [--header 'Name: Value']… -- <command> [args…]` for a stdio server, `/mcp add <name> <https://url>` for a remote one, `/mcp add … --force` to overwrite, `/mcp remove <name> [--scope global|local]`, `/mcp connect <name>` and `/mcp disconnect <name>`. Adds, removes, connects and disconnects go through the running session (the agent is the single writer of the config), so the menu you opened reflects them immediately.",
+    },
+    {
+      kind: 'p',
+      text: 'Connected servers contribute their tools to the model as `mcp__<server>__<tool>`, rebuilt on every turn, so a server removed mid-session stops contributing on the next request.',
     },
     { kind: 'heading', level: 2, text: 'Skills' },
     {
