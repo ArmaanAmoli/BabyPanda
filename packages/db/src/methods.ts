@@ -225,6 +225,31 @@ export async function getMessages(sessionId: string, index: number = 0) {
     .orderBy(asc(Message.sequence));
   return messages;
 }
+/**
+ * Deletes the newest persisted history entry and returns it.
+ *
+ * The session's message counter is deliberately left unchanged: it is the
+ * next sequence number, not a row count. Reusing the deleted sequence could
+ * collide with a concurrent writer or make history ordering ambiguous.
+ */
+export async function deleteMostRecentMessage(sessionId: string) {
+  return db.transaction(
+    (tx) => {
+      const [message] = tx
+        .select()
+        .from(Message)
+        .where(eq(Message.sessionId, sessionId))
+        .orderBy(desc(Message.sequence))
+        .limit(1)
+        .all();
+      if (!message) return undefined;
+      tx.delete(Message).where(eq(Message.id, message.id)).run();
+      return message;
+    },
+    { behavior: 'immediate' },
+  );
+}
+
 export async function getSessions() {
   const sessions = await db.select().from(Session);
   return sessions;
