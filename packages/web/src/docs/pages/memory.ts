@@ -61,7 +61,7 @@ const page: DocPage = {
     { kind: 'heading', level: 2, text: 'Skills' },
     {
       kind: 'p',
-      text: 'Skills are reusable instruction sets stored as `SKILL.md` files. They are discovered from `~/.babypanda/skills` (global) and `./.babypanda/skills` (project), with the project taking precedence. A skill can be marked `disable-model-invocation`, which hides it from the model entirely and makes it activatable only by the user typing `/<name>`.',
+      text: 'Skills are reusable instruction sets stored as `SKILL.md` files. They are discovered from `~/.babypanda/skills` and `~/.agents/skills` (global), and `./.babypanda/skills` and `./.agents/skills` (project). Project skills take precedence over global skills, and BabyPanda’s native `.babypanda/skills` directory takes precedence over the shared `.agents/skills` convention within the same scope. A skill can be marked `disable-model-invocation`, which hides it from the model entirely and makes it activatable only by the user typing `/<name>`.',
     },
     {
       kind: 'p',

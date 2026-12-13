@@ -140,7 +140,7 @@ const page: DocPage = {
     },
     {
       kind: 'p',
-      text: 'Skills are discovered from `~/.babypanda/skills/<name>/SKILL.md` (global) and `<cwd>/.babypanda/skills/<name>/SKILL.md` (project), with the project tier winning a name collision. A skill marked `disable-model-invocation` is hidden from the model entirely and can only be activated by you.',
+      text: 'Skills are discovered from `~/.babypanda/skills/<name>/SKILL.md` and `~/.agents/skills/<name>/SKILL.md` (global), and `<cwd>/.babypanda/skills/<name>/SKILL.md` and `<cwd>/.agents/skills/<name>/SKILL.md` (project). The project tier wins a name collision; within a tier, BabyPanda’s native `.babypanda/skills` directory wins over the shared `.agents/skills` convention. A skill marked `disable-model-invocation` is hidden from the model entirely and can only be activated by you.',
     },
     { kind: 'heading', level: 2, text: 'What a command does not do' },
     {
