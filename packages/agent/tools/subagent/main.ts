@@ -10,11 +10,10 @@ interface SubAgentArgs {
   parent: BabyPandaAgent;
   purpose: SubAgentPurpose;
   sessionId: string;
+  model: string;
+  reasoningEffort: ReasoningEffort;
   mode?: Mode;
 }
-
-const SUBAGENT_MODEL = 'minimaxai/minimax-m3.1-flash';
-const SUBAGENT_REASONING_EFFORTS = ReasoningEffort.max;
 
 const PURPOSE_INSTRUCTIONS: Record<SubAgentPurpose, string> = {
   Explore:
@@ -51,12 +50,12 @@ export class BabyPandaSubAgent extends BabyPandaAgent {
   private readonly purpose: SubAgentPurpose;
   private readonly allowedToolNames: ReadonlySet<string>;
 
-  constructor({ parent, purpose, sessionId }: SubAgentArgs) {
+  constructor({ parent, purpose, sessionId, model, reasoningEffort }: SubAgentArgs) {
     super({ url: parent.client.url, apikey: parent.client.apikey }, sessionId);
     this.parent = parent;
-    this.reasoningEffort = SUBAGENT_REASONING_EFFORTS;
+    this.reasoningEffort = reasoningEffort;
     this.purpose = purpose;
-    this.model = SUBAGENT_MODEL;
+    this.model = model;
     if (purpose == 'Explore' || purpose == 'Plan') {
       this.systemInstructions = {
         role: Role.system,
