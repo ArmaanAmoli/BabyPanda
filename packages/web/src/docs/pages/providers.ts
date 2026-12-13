@@ -106,15 +106,6 @@ const page: DocPage = {
           'Yes',
         ],
         [
-          '`mistralai/mistral-large-4-1t-a52b`',
-          '262,000',
-          '65,536',
-          '0.5',
-          '1',
-          '`low` `medium` `high`',
-          'Yes',
-        ],
-        [
           '`minimaxai/minimax-m3.1-flash`',
           '262,000',
           '32,768',

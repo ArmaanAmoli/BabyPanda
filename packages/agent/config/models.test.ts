@@ -23,7 +23,6 @@ describe('Models catalogue', () => {
       'nvidia/nemotron-3-ultra-550b-a55b': 32_768,
       'nvidia/nemotron-3.5-lightning-30b-a3b': 32_768,
       'nvidia/nemotron-3.5-super-vl-120b-a12b': 65_536,
-      'mistralai/mistral-large-4-1t-a52b': 65_536,
       'minimaxai/minimax-m3.1-flash': 32_768,
       'moonshotai/kimi-k3.1-pro': 65_536,
       'thinkingmachines/inkling-2-small': 16_384,
@@ -51,7 +50,9 @@ describe('Models catalogue', () => {
     expect(() => ModelsSchema.parse(broken)).toThrow();
   });
 
-  test('the retired muse-glimmer model is no longer offered', () => {
-    expect(getProviderModels(ProvidersEnum.Nvidia)).not.toContain('meta/muse-glimmer-30b');
+  test('retired models are no longer offered', () => {
+    const models = getProviderModels(ProvidersEnum.Nvidia);
+    expect(models).not.toContain('meta/muse-glimmer-30b');
+    expect(models).not.toContain('mistralai/mistral-large-4-1t-a52b');
   });
 });

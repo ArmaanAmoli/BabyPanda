@@ -167,21 +167,6 @@ export const Models: ModelsType = {
         reasoningEfforts: [ReasoningEffort.none, ReasoningEffort.low, ReasoningEffort.high],
         multimodal: true,
       },
-      'mistralai/mistral-large-4-1t-a52b': {
-        contextLength: 262000,
-        // The schema allows up to 262,144 -- the entire context window --
-        // while also requiring prompt plus output to fit inside it, so the
-        // documented maximum cannot be used as an output budget. 65536 leaves
-        // 196,608 tokens for the prompt.
-        setting: { maxTokens: 65_536 },
-        // Mistral documents `low | medium | high` and rejects `none` with a
-        // 400. NVIDIA's API-reference enum for this model still lists the
-        // Large 4 *preview* pair `none | high` and is stale -- it even claims
-        // an omitted field is "served as none", which the current docs
-        // contradict. Trust the vendor docs, not that enum.
-        reasoningEfforts: [ReasoningEffort.low, ReasoningEffort.medium, ReasoningEffort.high],
-        multimodal: true,
-      },
       'minimaxai/minimax-m3.1-flash': {
         contextLength: 262000,
         // NVIDIA's schema publishes no minimum or maximum for `max_tokens`
