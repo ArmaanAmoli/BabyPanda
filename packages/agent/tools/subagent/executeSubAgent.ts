@@ -1,5 +1,6 @@
 import {
   ContentType,
+  ReasoningEffort,
   Role,
   SubAgentSchema,
   WsEventTypes,
@@ -13,6 +14,7 @@ import {
 } from '@baby-panda/types';
 import { createSession, deleteSession } from '@baby-panda/db';
 import type { BabyPandaAgent } from '../../agent';
+import { Models } from '../../config/models';
 import type { Tool } from '../../types';
 
 /** Persists a tool result and emits the CLI event for it. */
@@ -98,8 +100,13 @@ export async function executeSubAgentCall({
   };
 
   // Announce the run before any await that can fail, so the CLI always sees a
-  // matching pair of start/end events.
-  emitSubAgent('start', { prompt: args.data.prompt });
+  // matching pair of start/end events. Carry the model and effort so the
+  // frontend can label the run.
+  emitSubAgent('start', {
+    prompt: args.data.prompt,
+    model: args.data.model,
+    reasoningEffort: args.data.reasoningEffort,
+  });
   try {
     // Import lazily: the subagent extends the base agent, so a static import
     // would evaluate the subclass before the base class binding is initialized.
@@ -107,16 +114,52 @@ export async function executeSubAgentCall({
     // A subagent owns its session row, with this agent's session stored as its
     // parent.
     const subAgentSessionId = await createSession(parent.sessionId);
+    const selectedModel = args.data.model;
+    const selectedEffort = args.data.reasoningEffort;
+
+    // The model’s own effort list is the contract: reject an effort the
+    // selected model does not accept before the subagent ever starts.
+    const modelDetails = Models.Nvidia.models[selectedModel];
+    if (!modelDetails) {
+      const errorMessage = `Unknown sub-agent model: ${selectedModel}`;
+      await persistAndEmitResult(
+        call,
+        errorMessage,
+        false,
+        errorMessage,
+        undefined,
+        undefined,
+        undefined,
+      );
+      return;
+    }
+    if (!modelDetails.reasoningEfforts.includes(selectedEffort)) {
+      const errorMessage = `Model "${selectedModel}" does not accept reasoning effort "${selectedEffort}". Accepted: ${modelDetails.reasoningEfforts.join(', ')}.`;
+      await persistAndEmitResult(
+        call,
+        errorMessage,
+        false,
+        errorMessage,
+        undefined,
+        undefined,
+        undefined,
+      );
+      return;
+    }
+
     const subagent = new BabyPandaSubAgent({
       parent,
       purpose: args.data.purpose,
       sessionId: subAgentSessionId,
+      model: selectedModel,
+      reasoningEffort: selectedEffort,
     });
     const result: SubAgentResult = {
       name: args.data.name,
       purpose: args.data.purpose,
       prompt: args.data.prompt,
       model: subagent.model,
+      reasoningEffort: selectedEffort,
       content: '',
       reasoning: '',
       toolCalls: [],

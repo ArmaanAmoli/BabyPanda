@@ -114,10 +114,10 @@
     "packages/utils": {
       "name": "@baby-panda/utils",
       "dependencies": {
+        "@baby-panda/types": "workspace:*",
         "gray-matter": "^4.0.3",
       },
       "devDependencies": {
-        "@baby-panda/types": "workspace:*",
         "@types/bun": "^1.4.2",
       },
     },

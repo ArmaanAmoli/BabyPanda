@@ -492,6 +492,8 @@ describe('subagent tool results', () => {
           name: 'project-scan',
           purpose: 'Explore',
           prompt: 'Inspect the project and report what you find.',
+          model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+          reasoningEffort: 'none',
         });
         return sseResponse([
           {
@@ -565,6 +567,8 @@ describe('subagent tool results', () => {
         name: string;
         purpose: string;
         prompt: string;
+        model: string;
+        reasoningEffort: string;
         content: string;
         reasoning: string;
         toolCalls: unknown[];
@@ -576,6 +580,8 @@ describe('subagent tool results', () => {
       expect(result.name).toBe('project-scan');
       expect(result.purpose).toBe('Explore');
       expect(result.prompt).toBe('Inspect the project and report what you find.');
+      expect(result.model).toBe('nvidia/nemotron-3.5-super-vl-120b-a12b');
+      expect(result.reasoningEffort).toBe('none');
       expect(result.content).toBe('Found the answer.');
       expect(result.reasoning).toBe('Inspecting the project.');
       expect(result.toolCalls).toEqual([]);
@@ -675,6 +681,8 @@ describe('subagent tool results', () => {
                           name: 'first-task',
                           purpose: 'Explore',
                           prompt: 'first task',
+                          model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+                          reasoningEffort: 'none',
                         }),
                       },
                     },
@@ -688,6 +696,8 @@ describe('subagent tool results', () => {
                           name: 'second-task',
                           purpose: 'Explore',
                           prompt: 'second task',
+                          model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+                          reasoningEffort: 'none',
                         }),
                       },
                     },
@@ -803,6 +813,8 @@ describe('subagent tool results', () => {
                           name: 'first-task',
                           purpose: 'Explore',
                           prompt: 'first task',
+                          model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+                          reasoningEffort: 'none',
                         }),
                       },
                     },
@@ -816,6 +828,8 @@ describe('subagent tool results', () => {
                           name: 'second-task',
                           purpose: 'Explore',
                           prompt: 'second task',
+                          model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+                          reasoningEffort: 'none',
                         }),
                       },
                     },

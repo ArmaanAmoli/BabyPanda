@@ -20,6 +20,8 @@ export interface SubAgentState {
 	callId: string;
 	name: string;
 	purpose: string;
+	model: string;
+	reasoningEffort: string;
 	prompt: string;
 	status: SubAgentStatus;
 	messages: ChatMessage[];
@@ -37,6 +39,8 @@ function placeholder(event: SubAgentEvent): SubAgentState {
 		callId: event.callId,
 		name: event.name,
 		purpose: event.purpose,
+		model: event.model ?? '',
+		reasoningEffort: event.reasoningEffort ?? '',
 		prompt: event.prompt ?? '',
 		status: 'running',
 		messages: [],
