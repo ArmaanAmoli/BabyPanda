@@ -25,6 +25,7 @@ describe('Models catalogue', () => {
       'nvidia/nemotron-3.5-super-vl-120b-a12b': 65_536,
       'minimaxai/minimax-m3.1-flash': 32_768,
       'moonshotai/kimi-k3.1-pro': 65_536,
+      'thinkingmachines/inkling-2-mini': 16_384,
       'thinkingmachines/inkling-2-small': 16_384,
     });
   });

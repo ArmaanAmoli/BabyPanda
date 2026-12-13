@@ -197,6 +197,24 @@ export const Models: ModelsType = {
         supportsOpenAiExtensions: false,
         multimodal: true,
       },
+      'thinkingmachines/inkling-2-mini': {
+        contextLength: 1_000_000,
+        // The schema publishes no maximum and defaults max_tokens to 1024,
+        // which is too small for a coding agent once reasoning tokens count
+        // against the budget. 16384 is therefore a chosen budget. NVIDIA's
+        // sampling defaults are temperature 1 / top_p 1.
+        setting: { maxTokens: 16_384, temperature: 1 },
+        reasoningEfforts: [
+          ReasoningEffort.none,
+          ReasoningEffort.minimal,
+          ReasoningEffort.low,
+          ReasoningEffort.medium,
+          ReasoningEffort.high,
+          ReasoningEffort.xhigh,
+          ReasoningEffort.max,
+        ],
+        multimodal: true,
+      },
       'thinkingmachines/inkling-2-small': {
         contextLength: 1_000_000,
         // The schema caps `max_tokens` at 131072 but defaults it to 1024, and
