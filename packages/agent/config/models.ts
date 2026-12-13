@@ -101,6 +101,21 @@ const DEFAULT_EFFORTS = [
 // model entry may omit them and still satisfy the schema.
 type ModelsType = z.input<typeof ModelsSchema>;
 
+/**
+ * The models sub-agents can run on. The parent agent picks one per sub_agent
+ * tool call, and each model carries its own accepted reasoning efforts.
+ */
+export const SUBAGENT_MODELS = [
+  'nvidia/nemotron-3.5-super-vl-120b-a12b',
+  'thinkingmachines/inkling-2-mini',
+  'thinkingmachines/inkling-2-small',
+] as const;
+
+/**
+ * Default sub-agent model, used when a caller does not specify one.
+ */
+export const SUBAGENT_MODEL = SUBAGENT_MODELS[0];
+
 export const Models: ModelsType = {
   Nvidia: {
     url: 'https://integrate.api.nvidia.com/v1/chat/completions',
@@ -238,6 +253,18 @@ export const Models: ModelsType = {
     },
   },
 };
+
+/**
+ * Every reasoning effort accepted by at least one sub-agent model, flattened
+ * into a single enum so the tool schema can offer them all. The actual
+ * effort is validated against the selected model at execution time.
+ * Defined after `Models` so the model entries are initialized first.
+ */
+export const SUBAGENT_REASONING_EFFORTS = Array.from(
+  new Set(
+    SUBAGENT_MODELS.flatMap((model) => Models.Nvidia.models[model]!.reasoningEfforts),
+  ),
+);
 
 export type ProviderModel = keyof (typeof Models)[ProvidersEnum]['models'];
 
