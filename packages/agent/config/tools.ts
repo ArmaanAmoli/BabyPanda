@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ReasoningEffort, SubAgentPurposeSchema, ToolNameSchema, type ToolName } from '@baby-panda/types';
-import { SUBAGENT_MODELS, SUBAGENT_REASONING_EFFORTS } from './models';
+import { SUBAGENT_MODELS } from './models';
 
 export interface ModelTool {
   type: 'function';
@@ -490,11 +490,12 @@ export const baseTools: ModelTool[] = [
           },
           reasoningEffort: {
             type: 'string',
-            enum: SUBAGENT_REASONING_EFFORTS,
             description:
-              'Reasoning effort for the subagent run. Must be one of the efforts the selected model accepts: ' +
-              'Nemotron Super VL120: none | low | high. Inkling-2 Mini: none | minimal | low | medium | high | xhigh | max. ' +
-              'Inkling-2 Small: low | medium | high | xhigh | max.',
+              'Reasoning effort for the subagent run. Each model accepts its own efforts: ' +
+              'Nemotron Super VL120: none | low | high. ' +
+              'Inkling-2 Mini: none | minimal | low | medium | high | xhigh | max. ' +
+              'Inkling-2 Small: low | medium | high | xhigh | max. ' +
+              'Choose an effort that the selected model accepts; it is validated at runtime.',
           },
         },
         required: ['name', 'prompt', 'purpose', 'model', 'reasoningEffort'],

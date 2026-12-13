@@ -254,18 +254,6 @@ export const Models: ModelsType = {
   },
 };
 
-/**
- * Every reasoning effort accepted by at least one sub-agent model, flattened
- * into a single enum so the tool schema can offer them all. The actual
- * effort is validated against the selected model at execution time.
- * Defined after `Models` so the model entries are initialized first.
- */
-export const SUBAGENT_REASONING_EFFORTS = Array.from(
-  new Set(
-    SUBAGENT_MODELS.flatMap((model) => Models.Nvidia.models[model]!.reasoningEfforts),
-  ),
-);
-
 export type ProviderModel = keyof (typeof Models)[ProvidersEnum]['models'];
 
 export function getProviderModels(provider: ProvidersEnum) {
