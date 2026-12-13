@@ -849,6 +849,33 @@ export default function App() {
 		}, 2000);
 	};
 
+	// The server pushes a fresh status list after every connect/disconnect/
+	// remove; re-read the merged config then too, so a server removed with
+	// `x` disappears from the open menu right away instead of lingering as a
+	// stale row built from the config snapshot taken when the menu opened.
+	const mcpServers = mcp.servers;
+	useEffect(() => {
+		let cancelled = false;
+		loadMcpServers()
+			.then(config => {
+				if (cancelled) return;
+				setMcpConfig(config);
+				setMcpDetailName(current =>
+					current && !config.some(server => server.name === current)
+						? null
+						: current,
+				);
+			})
+			.catch(error => {
+				if (!cancelled) {
+					showClipboardStatus(`MCP config failed: ${String(error)}`);
+				}
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [mcpServers]);
+
 	useInput((_input, key) => {
 		// Ctrl+C is handled here rather than left to Ink's `exitOnCtrlC`,
 		// which compares the raw chunk with `input === '\x03'`. That misses
