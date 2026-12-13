@@ -20,6 +20,12 @@ function writeSkill(root: string, folder: string, frontmatter: string, body: str
   writeFileSync(path.join(dir, 'SKILL.md'), `---\n${frontmatter}\n---\n\n${body}\n`);
 }
 
+function writeSharedSkill(root: string, folder: string, frontmatter: string, body: string) {
+  const dir = path.join(root, '.agents', 'skills', folder);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'SKILL.md'), `---\n${frontmatter}\n---\n\n${body}\n`);
+}
+
 beforeEach(() => {
   home = mkdtempSync(path.join(tmpdir(), 'bp-home-'));
   cwd = mkdtempSync(path.join(tmpdir(), 'bp-cwd-'));
@@ -50,6 +56,41 @@ describe('getSkillsFiles two-tier discovery', () => {
     expect(skills).toHaveLength(1);
     expect(skills[0]?.source).toBe('project');
     expect(skills[0]?.description).toBe('project deploy');
+  });
+
+  test('discovers skills from the shared .agents/skills convention', async () => {
+    writeSharedSkill(cwd, 'shared-project', 'name: shared-project\ndescription: ok', 'Body.');
+
+    const skills = await getSkillsFiles({ cwd, home });
+    expect(skills.map((skill) => skill.name)).toEqual(['shared-project']);
+    expect(skills[0]?.source).toBe('project');
+  });
+
+  test('discovers global skills from ~/.agents/skills', async () => {
+    writeSharedSkill(home, 'shared-global', 'name: shared-global\ndescription: ok', 'Body.');
+
+    const skills = await getSkillsFiles({ cwd, home });
+    expect(skills.map((skill) => skill.name)).toEqual(['shared-global']);
+    expect(skills[0]?.source).toBe('global');
+  });
+
+  test('native skills shadow shared skills in the same scope', async () => {
+    writeSharedSkill(cwd, 'deploy', 'name: deploy\ndescription: shared deploy', 'Shared body.');
+    writeSkill(cwd, 'deploy', 'name: deploy\ndescription: native deploy', 'Native body.');
+
+    const skills = await getSkillsFiles({ cwd, home });
+    expect(skills).toHaveLength(1);
+    expect(skills[0]?.description).toBe('native deploy');
+  });
+
+  test('project shared skills shadow global native skills', async () => {
+    writeSkill(home, 'deploy', 'name: deploy\ndescription: global native', 'Global body.');
+    writeSharedSkill(cwd, 'deploy', 'name: deploy\ndescription: project shared', 'Shared body.');
+
+    const skills = await getSkillsFiles({ cwd, home });
+    expect(skills).toHaveLength(1);
+    expect(skills[0]?.source).toBe('project');
+    expect(skills[0]?.description).toBe('project shared');
   });
 
   test('skips folders without a valid SKILL.md', async () => {

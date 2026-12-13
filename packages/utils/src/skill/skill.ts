@@ -97,18 +97,29 @@ async function scanSkillDir(dir: string, source: SkillSource): Promise<SkillFile
 }
 
 /**
- * Lists every discoverable skill: the union of the global tier
- * (`~/.babypanda/skills/<name>/SKILL.md`, available in every project) and the
- * project tier (`<cwd>/.babypanda/skills/<name>/SKILL.md`). On a name collision
- * the project skill shadows the global one.
+ * Lists every discoverable skill from BabyPanda's native locations and the
+ * shared Agent Skills convention:
+ *
+ * - global: `~/.agents/skills` and `~/.babypanda/skills`
+ * - project: `<cwd>/.agents/skills` and `<cwd>/.babypanda/skills`
+ *
+ * Project skills shadow global skills. Within one scope, BabyPanda's native
+ * `.babypanda/skills` directory shadows the shared `.agents/skills` directory.
  */
 export async function getSkillsFiles(dirs: Partial<SkillDirs> = {}): Promise<SkillFile[]> {
   const { cwd, home } = { ...defaultDirs(), ...dirs };
-  const globalSkills = await scanSkillDir(path.join(home, '.babypanda', 'skills'), 'global');
-  const projectSkills = await scanSkillDir(path.join(cwd, '.babypanda', 'skills'), 'project');
+  const globalSharedSkills = await scanSkillDir(path.join(home, '.agents', 'skills'), 'global');
+  const globalNativeSkills = await scanSkillDir(path.join(home, '.babypanda', 'skills'), 'global');
+  const projectSharedSkills = await scanSkillDir(path.join(cwd, '.agents', 'skills'), 'project');
+  const projectNativeSkills = await scanSkillDir(path.join(cwd, '.babypanda', 'skills'), 'project');
   const byName = new Map<string, SkillFile>();
-  for (const skill of [...globalSkills, ...projectSkills]) {
-    byName.set(skill.name, skill); // project tier is applied last, so it wins
+  for (const skill of [
+    ...globalSharedSkills,
+    ...globalNativeSkills,
+    ...projectSharedSkills,
+    ...projectNativeSkills,
+  ]) {
+    byName.set(skill.name, skill); // the last matching tier wins
   }
   return [...byName.values()];
 }
