@@ -4,6 +4,7 @@ import {
   createSession as createSessionMethod,
   createMessage as createMessageMethod,
   getMessages as getMessagesMethod,
+  deleteMostRecentMessage as deleteMostRecentMessageMethod,
   addProvider as addProviderMethod,
   getProviders as getProvidersMethod,
   getSessions as getSessionsMethod,
@@ -43,6 +44,7 @@ export { SQLSafeExecutor, runMigrations, syncWAL };
 export const createSession = wrapWithSQLSafeExecutor(createSessionMethod);
 export const createMessage = wrapWithSQLSafeExecutor(createMessageMethod);
 export const getMessages = wrapWithSQLSafeExecutor(getMessagesMethod);
+export const deleteMostRecentMessage = wrapWithSQLSafeExecutor(deleteMostRecentMessageMethod);
 export const addProvider = wrapWithSQLSafeExecutor(addProviderMethod);
 export const getProviders = wrapWithSQLSafeExecutor(getProvidersMethod);
 export const getSessions = wrapWithSQLSafeExecutor(getSessionsMethod);
