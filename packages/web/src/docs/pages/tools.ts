@@ -50,6 +50,10 @@ const page: DocPage = {
       kind: 'p',
       text: 'The two web tools are opt-in. They are only offered to the model when an Exa key is configured, and when it is not, a system message says so explicitly — an unconfigured install never advertises a tool that cannot run, and the model is told why so it does not invent a workaround.',
     },
+    {
+      kind: 'p',
+      text: 'Connected MCP servers add their own tools to the list dynamically, named `mcp__<server>__<tool>` (for example `mcp__playwright__browser_navigate`). They are rebuilt on every turn, so connecting, disconnecting or removing a server is reflected on the next request; there is no separate permission prompt for them beyond the `/mcp` menu actions themselves.',
+    },
     { kind: 'heading', level: 2, text: 'Permissions' },
     {
       kind: 'p',
