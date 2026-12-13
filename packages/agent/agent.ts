@@ -634,8 +634,10 @@ export class BabyPandaAgent extends EventEmitter {
 
     const deletedMessage = await deleteMostRecentMessage(this.sessionId);
     if (!deletedMessage) return false;
-    this.messages.pop();
-
+    // Rebuild from the database instead of popping by position. Ephemeral
+    // messages such as "Continue" can sit after the rejected persisted row,
+    // and transformed tool rows need not match the stored JSON byte-for-byte.
+    this.messages = await this.createContext();
     const recoveryMessage: UserMessage = {
       role: Role.user,
       content: CONTENT_SAFETY_RECOVERY_INSTRUCTION,
@@ -1068,6 +1070,7 @@ export class BabyPandaAgent extends EventEmitter {
       if (!errorInThisIteration) {
         isRetrying = false;
         retryAttempts = 0;
+        contentSafetyRecoveryAttempted = false;
       }
       // only abort if userMessage queue is empty
       if (this.userMessageQueue.length === 0 && toBreak) {

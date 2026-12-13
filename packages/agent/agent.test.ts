@@ -347,6 +347,48 @@ describe('NVIDIA content safety recovery', () => {
     }
   });
 
+  test('a successful response re-arms content safety recovery for a later rejection', async () => {
+    persistedMessages.length = 0;
+    let posts = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => {
+        posts += 1;
+        if (posts === 1 || posts === 3) return rejection();
+        const finishReason = posts === 2 ? 'length' : 'stop';
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"part ${posts}"},"finish_reason":"${finishReason}"}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-content-safety-re-arm',
+      );
+      agent.on(ContentType.error, () => {});
+      let ended = false;
+      agent.on('end', () => {
+        ended = true;
+      });
+
+      await agent.message({ role: Role.user, content: 'the rejected input' });
+
+      expect(posts).toBe(4);
+      expect(ended).toBe(true);
+      const recoveryMessages = persistedMessages.filter(
+        (message) =>
+          message.sessionId === 'test-session-content-safety-re-arm' &&
+          message.content.includes('removed from the conversation'),
+      );
+      expect(recoveryMessages).toHaveLength(2);
+    } finally {
+      server.stop();
+    }
+  });
+
   test('a second rejection ends the turn without deleting more history', async () => {
     persistedMessages.length = 0;
     let posts = 0;
