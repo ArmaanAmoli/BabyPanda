@@ -561,6 +561,17 @@ export const SubAgentSchema = z.object({
   name: z.string().trim().min(1).max(48),
   prompt: z.string(),
   purpose: SubAgentPurposeSchema,
+  /**
+   * The model the subagent runs on. Must be one of the configured sub-agent
+   * models; each accepts its own reasoning efforts.
+   */
+  model: z.string(),
+  /**
+   * Reasoning effort for the subagent run. The tool definition restricts the
+   * accepted values to the efforts the subagent model accepts; this schema
+   * only validates that the value is a real effort.
+   */
+  reasoningEffort: z.enum(ReasoningEffort),
 });
 export type SubAgent = z.infer<typeof SubAgentSchema>;
 
@@ -574,6 +585,7 @@ export const SubAgentResultSchema = z.object({
   purpose: SubAgentPurposeSchema,
   prompt: z.string(),
   model: z.string(),
+  reasoningEffort: z.enum(ReasoningEffort),
   content: z.string(),
   reasoning: z.string(),
   toolCalls: z.array(WsToolCallRequestSchema),
