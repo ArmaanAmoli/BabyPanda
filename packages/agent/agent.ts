@@ -130,7 +130,7 @@ export class BabyPandaAgent extends EventEmitter {
   private readonly toolExecutor: ToolExecutor;
   private cwd = cwd;
   public projectDirectoryName = '';
-  private contextWindow: number = 0;
+  protected contextWindow: number = 0;
   public contextWindowUsed: number = 0;
   protected systemInstructions: SystemMessage;
   private permissionWaiters = new Map<string, (granted: boolean) => void>(); // tool call id - permissionGranted

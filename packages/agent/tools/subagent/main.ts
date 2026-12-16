@@ -1,6 +1,7 @@
 import { ReasoningEffort, Role, type SubAgentPurpose } from '@baby-panda/types';
 import { BabyPandaAgent } from '../../agent';
 import { buildTools, BASE_TOOL_NAMES } from '../../config/tools';
+import { Models } from '../../config/models';
 import exploreInstructions from '../../memory/BabyPanda/ExploreSubAgent.md' with { type: 'text' };
 import planInstructions from '../../memory/BabyPanda/PlanSubAgent.md' with { type: 'text' };
 
@@ -56,6 +57,11 @@ export class BabyPandaSubAgent extends BabyPandaAgent {
     this.reasoningEffort = reasoningEffort;
     this.purpose = purpose;
     this.model = model;
+    // The base constructor sized the context window for the default model.
+    // A subagent runs on its own model, so the window has to come from that
+    // model's catalogue entry -- otherwise compaction triggers against the
+    // wrong limit and the reported context window is wrong too.
+    this.contextWindow = Models.Nvidia.models[model]?.contextLength ?? this.contextWindow;
     if (purpose == 'Explore' || purpose == 'Plan') {
       this.systemInstructions = {
         role: Role.system,
