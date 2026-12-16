@@ -212,6 +212,24 @@ export const Models: ModelsType = {
         supportsOpenAiExtensions: false,
         multimodal: true,
       },
+      'qwen/qwen4-35b-a3b': {
+        contextLength: 1_000_000,
+        // The schema allows up to 1048576 -- the entire context window -- but
+        // also states that input plus generated tokens must fit inside it, so
+        // the documented maximum cannot be used as an output budget. 65536
+        // leaves 983,040 tokens for the prompt.
+        setting: { maxTokens: 65_536 },
+        // Verified against the endpoint: `none` (thinking off, no
+        // reasoning_content returned), `low`, `high` and `xhigh` are accepted;
+        // `medium`, `minimal` and `max` are rejected with a 400.
+        reasoningEfforts: [
+          ReasoningEffort.none,
+          ReasoningEffort.low,
+          ReasoningEffort.high,
+          ReasoningEffort.xhigh,
+        ],
+        multimodal: true,
+      },
       'thinkingmachines/inkling-2-mini': {
         contextLength: 1_000_000,
         // The schema publishes no maximum and defaults max_tokens to 1024,
