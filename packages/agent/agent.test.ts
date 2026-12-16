@@ -557,6 +557,77 @@ describe('images and a model that cannot take them', () => {
     expect(imageMessage?.content).toEqual([{ type: 'image', image: 'data:image/png;base64,AAA=' }]);
   });
 
+  test('the image budget caps the request body without mutating history', async () => {
+    const sent: { messages?: { role?: string; content?: unknown }[] }[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        sent.push((await request.json()) as (typeof sent)[number]);
+        return new Response(
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-budget',
+      );
+      // 8 is this model's documented per-request budget.
+      await agent.setModel('minimaxai/minimax-m3.1-flash', ProvidersEnum.Nvidia);
+      // A history carrying more images than the budget.
+      const history = (agent as unknown as { messages: MessagesArray }).messages;
+      for (let index = 0; index < 9; index += 1) {
+        history.push({
+          role: Role.user,
+          content: [{ type: 'image' as const, image: `data:image/png;base64,img-${index}=` }],
+        });
+      }
+
+      await agent.message({ role: Role.user, content: 'hi' });
+
+      expect(sent.length).toBeGreaterThan(0);
+      const body = sent[0]!;
+      const imageParts = (body.messages ?? []).flatMap((message) =>
+        Array.isArray(message.content)
+          ? (message.content as { type: string; image_url?: { url: string } }[]).filter(
+              (part) => part.type === 'image_url',
+            )
+          : [],
+      );
+      // Exactly the budget survives, the newest eight in order.
+      expect(imageParts).toHaveLength(8);
+      expect(imageParts.map((part) => part.image_url!.url)).toEqual(
+        Array.from({ length: 8 }, (_, index) => `data:image/png;base64,img-${index + 1}=`),
+      );
+      // The oldest image became the placeholder, not a silent drop.
+      const imageMessages = (body.messages ?? []).filter(
+        (message) => message.role === 'user' && Array.isArray(message.content),
+      );
+      expect(imageMessages[0]!.content).toEqual([
+        {
+          type: 'text',
+          text: '[image omitted: this request already carries the maximum of 8 images. Call view_image again to see it.]',
+        },
+      ]);
+      // History is untouched: all nine images are still there, in order.
+      const held = history.flatMap((message) =>
+        Array.isArray(message.content)
+          ? (message.content as { type: string; image?: string }[])
+              .filter((part) => part.type === 'image')
+              .map((part) => part.image!)
+          : [],
+      );
+      expect(held).toEqual(
+        Array.from({ length: 9 }, (_, index) => `data:image/png;base64,img-${index}=`),
+      );
+    } finally {
+      server.stop();
+    }
+  });
+
   test('images already in history are omitted from the request, with a warning', async () => {
     const agent = new BabyPandaAgent(
       { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },

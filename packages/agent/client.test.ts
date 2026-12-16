@@ -375,6 +375,126 @@ describe('per-model request settings', () => {
   });
 });
 
+describe('per-request image budget', () => {
+  /** Counts `image_url` parts across every message of a captured request body. */
+  function countImageParts(body: Record<string, unknown>): number {
+    let count = 0;
+    for (const message of body.messages as { content: unknown }[]) {
+      if (!Array.isArray(message.content)) continue;
+      for (const part of message.content as { type?: string }[]) {
+        if (part?.type === 'image_url') count += 1;
+      }
+    }
+    return count;
+  }
+
+  test('a model with budget 8 keeps 8 images untouched and caps 9', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const { server, baseUrl } = startCapturingServer((captured) => bodies.push(captured));
+    try {
+      const client = clientFor(baseUrl);
+      // 8 images against a budget of 8: nothing is replaced.
+      const images = (count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+          type: 'image' as const,
+          image: `data:image/png;base64,img-${index}=`,
+        }));
+      const ok = await client.chatCompletion(
+        [{ role: Role.user, content: images(8) }],
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(ok.systemError).toBeFalsy();
+      expect(countImageParts(bodies[0]!)).toBe(8);
+      const kept = (bodies[0]!.messages as { content: unknown }[])[0]!.content as {
+        type: string;
+        image_url?: { url: string };
+      }[];
+      expect(kept).toEqual(
+        images(8).map((part) => ({ type: 'image_url', image_url: { url: part.image } })),
+      );
+
+      // 9 against 8: the oldest image becomes the placeholder, the newest
+      // eight are kept in order.
+      const over = await client.chatCompletion(
+        [{ role: Role.user, content: images(9) }],
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(over.systemError).toBeFalsy();
+      expect(countImageParts(bodies[1]!)).toBe(8);
+      const capped = (bodies[1]!.messages as { content: unknown }[])[0]!.content as {
+        type: string;
+        image_url?: { url: string };
+        text?: string;
+      }[];
+      expect(capped[0]).toEqual({
+        type: 'text',
+        text: '[image omitted: this request already carries the maximum of 8 images. Call view_image again to see it.]',
+      });
+      expect(capped.slice(1)).toEqual(
+        images(8).map((part, index) => ({
+          type: 'image_url',
+          image_url: { url: `data:image/png;base64,img-${index + 1}=` },
+        })),
+      );
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a history with more images than the model allows sends exactly maxImages', async () => {
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      const client = clientFor(baseUrl);
+      // qwen/qwen4-35b-a3b documents no image count, so the catalogue pins it
+      // at the conservative 4; the history below carries 5.
+      const result = await client.chatCompletion(
+        [
+          { role: Role.user, content: [{ type: 'image', image: 'data:image/png;base64,AAA=' }] },
+          {
+            role: Role.user,
+            content: [
+              { type: 'image', image: 'data:image/png;base64,BBB=' },
+              { type: 'image', image: 'data:image/png;base64,CCC=' },
+              { type: 'image', image: 'data:image/png;base64,DDD=' },
+              { type: 'image', image: 'data:image/png;base64,EEE=' },
+            ],
+          },
+        ],
+        'qwen/qwen4-35b-a3b',
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBeFalsy();
+      // Exactly 4 image_url parts across the whole request, never 5.
+      expect(countImageParts(body)).toBe(4);
+      const messages = body.messages as { role: string; content: unknown }[];
+      // The oldest image became the placeholder text ...
+      expect(messages[0]?.content).toEqual([
+        {
+          type: 'text',
+          text: '[image omitted: this request already carries the maximum of 4 images. Call view_image again to see it.]',
+        },
+      ]);
+      // ... and the newest four are intact, in order.
+      expect(messages[1]?.content).toEqual([
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,BBB=' } },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,CCC=' } },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,DDD=' } },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,EEE=' } },
+      ]);
+    } finally {
+      server.stop();
+    }
+  });
+});
+
 describe('a request body that cannot be built', () => {
   const IMAGE_MESSAGES: MessagesArray = [
     { role: Role.user, content: [{ type: 'image', image: 'data:image/png;base64,AAA=' }] },

@@ -68,4 +68,29 @@ describe('Models catalogue', () => {
       expect(details!.reasoningEfforts.length).toBeGreaterThan(0);
     }
   });
+
+  test('every multimodal model declares a positive integer maxImages', () => {
+    const parsed = ModelsSchema.parse(Models);
+    for (const details of Object.values(parsed[ProvidersEnum.Nvidia].models)) {
+      if (!details.multimodal) continue;
+      expect(Number.isInteger(details.maxImages)).toBe(true);
+      expect(details.maxImages).toBeGreaterThan(0);
+    }
+  });
+
+  test('image budgets are pinned per model', () => {
+    // Documented by NVIDIA: inkling-2-mini/small at 4, minimax / step-5-preview
+    // / glm-5.3-flash at 8. Internal conservative caps elsewhere: qwen at 4,
+    // kimi-k3.1-pro and nemotron-3.5-super-vl at 8.
+    const parsed = ModelsSchema.parse(Models);
+    const models = parsed[ProvidersEnum.Nvidia].models;
+    expect(models['thinkingmachines/inkling-2-mini']!.maxImages).toBe(4);
+    expect(models['thinkingmachines/inkling-2-small']!.maxImages).toBe(4);
+    expect(models['minimaxai/minimax-m3.1-flash']!.maxImages).toBe(8);
+    expect(models['stepfun-ai/step-5-preview']!.maxImages).toBe(8);
+    expect(models['z-ai/glm-5.3-flash']!.maxImages).toBe(8);
+    expect(models['moonshotai/kimi-k3.1-pro']!.maxImages).toBe(8);
+    expect(models['qwen/qwen4-35b-a3b']!.maxImages).toBe(4);
+    expect(models['nvidia/nemotron-3.5-super-vl-120b-a12b']!.maxImages).toBe(8);
+  });
 });

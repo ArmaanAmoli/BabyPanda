@@ -15,6 +15,7 @@ import { baseTools, type ModelTool } from './config/tools';
 import { DEFAULT_TEMPERATURE, DEFAULT_TOP_P, type ProvidersEnum } from './config/models';
 import getModelDetails from './services/getModelDetails';
 import { toApiMessages } from './utils/cleanMessages';
+import { capImagesForRequest } from './utils/imageBudget';
 
 /** One text part of a multimodal `content` array. */
 // type TextPart = { type: 'text'; text: string };
@@ -116,8 +117,14 @@ function buildRequestBody(
     // Every message is first reduced to the fields its role's schema defines
     // (the live loop holds rich tool records — success, before, stats, ... —
     // and some endpoints reject messages with extra keys), then image parts
-    // are converted to the provider's image_url shape.
-    messages: toProviderMessages(toApiMessages(messages), modelDetails.multimodal),
+    // are converted to the provider's image_url shape, and finally the whole
+    // list is capped at the model's per-request image budget: the oldest
+    // images become a text placeholder so the request never crosses NVIDIA's
+    // per-request image limit (a 422 dressed up as content moderation).
+    messages: capImagesForRequest(
+      toProviderMessages(toApiMessages(messages), modelDetails.multimodal),
+      modelDetails.maxImages,
+    ),
     tools: requestTools,
     // Per-model budget. Reasoning tokens count against `max_tokens` on every
     // model here, so this ceiling has to cover the trace, the answer and the
