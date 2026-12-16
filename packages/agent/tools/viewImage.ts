@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { MAX_IMAGE_REQUEST_BYTES } from '../utils/imageBudget';
 
 /**
  * Cap on the image handed to the model: 20 MB of image data, same as the
@@ -22,8 +23,18 @@ function estimateDecodedBytes(dataUrl: string): number {
  * Throws with a readable message when the file is missing, not a regular
  * file, unreadable, over the 20 MB cap, or not decodable as an image — the
  * caller turns that into a failed tool result.
+ *
+ * `maxWireBytes` sizes the guard on the data URL itself: it is what the
+ * request body carries, so a single image that would exceed it cannot be
+ * sent at all and is refused here rather than as an HTTP 400 from the
+ * gateway. The default is the per-request image byte budget for the whole
+ * request (see `MAX_IMAGE_REQUEST_BYTES`); a single image must not consume
+ * more than it.
  */
-export async function imagePathToURL(path: string): Promise<string> {
+export async function imagePathToURL(
+  path: string,
+  maxWireBytes: number = MAX_IMAGE_REQUEST_BYTES,
+): Promise<string> {
   const resolved = resolve(path);
 
   let size: number;
@@ -55,6 +66,13 @@ export async function imagePathToURL(path: string): Promise<string> {
   }
   if (estimateDecodedBytes(dataUrl) > VIEW_IMAGE_MAX_BYTES) {
     throw new Error(`image at ${resolved} exceeds the 20 MB limit after re-encoding`);
+  }
+  if (dataUrl.length > maxWireBytes) {
+    throw new Error(
+      `image at ${resolved} is too large to send ` +
+        `(${dataUrl.length} base64 data URL bytes, ${(dataUrl.length / 1024 / 1024).toFixed(1)} MB; ` +
+        `the limit is ${maxWireBytes} bytes, ${(maxWireBytes / 1024 / 1024).toFixed(1)} MB)`,
+    );
   }
   return dataUrl;
 }
