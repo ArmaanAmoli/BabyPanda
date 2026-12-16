@@ -145,10 +145,30 @@ export const baseTools: ModelTool[] = [
             type: 'boolean',
             default: false,
             description:
-              'Run the command in the background. When true the call returns immediately with a process id and the path of the log file the output is written to: read that file for the output. When false the call waits for the command to finish and returns its output.',
+              'Run the command in the background. When true the call returns immediately with a process id and the path of the log file the output is written to: read that file for the output, and pass the process id to kill_shell to stop the command. When false the call waits for the command to finish and returns its output.',
           },
         },
         required: ['command'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'kill_shell',
+      description:
+        'Kill a background shell process started with isAsync=true. Pass the process id exactly as the shell call returned it.',
+      parameters: {
+        type: 'object',
+        properties: {
+          processId: {
+            type: 'string',
+            minLength: 1,
+            description: 'The process id returned by the asynchronous shell call.',
+          },
+        },
+        required: ['processId'],
         additionalProperties: false,
       },
     },

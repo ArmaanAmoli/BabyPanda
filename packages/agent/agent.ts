@@ -136,6 +136,15 @@ export class BabyPandaAgent extends EventEmitter {
   private permissionWaiters = new Map<string, (granted: boolean) => void>(); // tool call id - permissionGranted
   private readonly activeSubAgents = new Set<PermissionAwareAgent>();
   private alwaysAllowBash = false; // when close session we reset this variable thats why not stored in db
+  /**
+   * Kill functions of the background shell processes this agent started,
+   * keyed by the process id handed to the model.
+   *
+   * The map is the only place that can stop such a process: the model never
+   * receives the function itself, only the id, and the `kill_shell` tool
+   * looks the function up here.
+   */
+  private readonly backgroundShellProcesses = new Map<string, () => boolean>();
 
   instructions: string;
   model: string;
@@ -365,6 +374,32 @@ export class BabyPandaAgent extends EventEmitter {
   ): Promise<McpToolCallResult> {
     return this.mcp.callTool(server, tool, args);
   }
+
+  /** Registers the kill function of a background shell process. */
+  registerBackgroundShellProcess(processId: string, kill: () => boolean): void {
+    this.backgroundShellProcesses.set(processId, kill);
+  }
+
+  /** Drops a background shell process that exited on its own. */
+  unregisterBackgroundShellProcess(processId: string): void {
+    this.backgroundShellProcesses.delete(processId);
+  }
+
+  /**
+   * Stops a background shell process by the id the model was given.
+   *
+   * `found` is false when the id is unknown — the process was never started
+   * by this agent, or it exited and was dropped from the registry. `killed` is
+   * false when the process was known but had already exited.
+   */
+  killBackgroundShellProcess(processId: string): { found: boolean; killed: boolean } {
+    const kill = this.backgroundShellProcesses.get(processId);
+    if (kill === undefined) return { found: false, killed: false };
+    const killed = kill();
+    this.backgroundShellProcesses.delete(processId);
+    return { found: true, killed };
+  }
+
   private async getNoMessages() {
     const session = await getSession(this.sessionId);
     if (!session[0] || session[0].messagesCount == null) {

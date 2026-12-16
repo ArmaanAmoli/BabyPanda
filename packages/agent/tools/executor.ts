@@ -14,6 +14,7 @@ import {
   ReadSkillSchema,
   AddSkillSchema,
   ShellCallSchema,
+  KillShellCallSchema,
   ViewImageCallSchema,
   ToolError,
   Role,
@@ -497,6 +498,20 @@ export class ToolExecutor {
             return { content: errorToString(err), success: false, error: errorToString(err) };
           }
         }
+        case 'kill_shell': {
+          const parsed = KillShellCallSchema.safeParse(args);
+          if (!parsed.success) return invalidArgs('kill_shell', parsed.error);
+          const { found, killed } = this.parent.killBackgroundShellProcess(parsed.data.processId);
+          if (!found) {
+            const message = `No background shell process with id "${parsed.data.processId}" is known to this session. It may have already exited.`;
+            return { content: message, success: false, error: message };
+          }
+          if (!killed) {
+            const message = `Background shell process "${parsed.data.processId}" had already exited; nothing was killed.`;
+            return { content: message, success: false, error: message };
+          }
+          return ok(`Killed background shell process "${parsed.data.processId}".`);
+        }
         default: {
           // External MCP tools arrive as mcp__<server>__<tool>; anything else
           // is genuinely unknown.
@@ -552,9 +567,17 @@ export class ToolExecutor {
       command: parsed.data.command,
       timeout: parsed.data.isAsync ? explicitTimeout : parsed.data.timeout,
       isAsync: parsed.data.isAsync,
+      onExit: (processId) => this.parent.unregisterBackgroundShellProcess(processId),
     });
 
     if (isBackgroundTask(rawResult)) {
+      // The kill function stays with the agent: the model only gets the id
+      // and can ask for the process to be stopped through `kill_shell`.
+      this.parent.registerBackgroundShellProcess(rawResult.id, rawResult.kill);
+      if (rawResult.exited) {
+        // The command finished before it could be registered.
+        this.parent.unregisterBackgroundShellProcess(rawResult.id);
+      }
       await this.onToolResult({
         call,
         content: JSON.stringify({
