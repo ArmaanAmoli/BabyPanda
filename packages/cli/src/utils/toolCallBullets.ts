@@ -105,6 +105,7 @@ const VERBS: Record<string, string> = {
 	glob: 'finding',
 	grep: 'searching',
 	shell: 'running',
+	kill_shell: 'killing',
 	web_search: 'searching the web',
 	get_web_page: 'opening',
 	write_notes: 'saving note',
@@ -171,6 +172,7 @@ export function bulletTarget(args: Record<string, unknown>): string {
 		'query',
 		'command',
 		'pattern',
+		'processId',
 	] as const) {
 		const value = args[key];
 		if (typeof value === 'string' && value.length > 0) return oneLine(value);
