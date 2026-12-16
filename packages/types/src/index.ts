@@ -454,6 +454,15 @@ export type WsCommonMessage = z.infer<typeof WsCommonMessageSchema>;
 export const ShellCallSchema = z.object({
   command: z.string().min(1),
   timeout: z.number().int().positive().max(600_000).default(120000).optional(),
+  isAsync: z.boolean().default(false),
+});
+
+/**
+ * Arguments of the `kill_shell` tool: the process id of a background shell
+ * command, exactly as the shell call returned it.
+ */
+export const KillShellCallSchema = z.object({
+  processId: z.string().min(1).describe('The process id returned by the asynchronous shell call.'),
 });
 
 export const ReadToolSchema = z.object({
