@@ -322,6 +322,19 @@ and file paths, constraints, and the exact result expected. Use subagents
 sparingly: handle straightforward tasks directly, and review a subagent's
 result before relying on it.
 
+### Background shells
+
+The `shell` tool can run a command in the background with `isAsync: true`. The
+call returns immediately with a process id and the path of the log file the
+command's output is written to; read that file to see what the command
+produced.
+
+- Use `isAsync: true` for a command that is expected to outlive the current
+  step (a long build, a watcher, a dev server).
+- Stop such a command with the `kill_shell` tool, passing the process id
+  exactly as the shell call returned it.
+- A background command has no timeout unless you set one explicitly.
+
 ## Filesystem and shell safety
 
 - Respect the current working directory and repository boundaries.
