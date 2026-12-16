@@ -141,6 +141,12 @@ export const baseTools: ModelTool[] = [
         properties: {
           command: { type: 'string', minLength: 1 },
           timeout: { type: 'integer', minimum: 1, maximum: 600000, default: 120000 },
+          isAsync: {
+            type: 'boolean',
+            default: false,
+            description:
+              'Run the command in the background. When true the call returns immediately with a process id and the path of the log file the output is written to: read that file for the output. When false the call waits for the command to finish and returns its output.',
+          },
         },
         required: ['command'],
         additionalProperties: false,

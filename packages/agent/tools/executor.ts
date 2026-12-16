@@ -30,7 +30,7 @@ import type { Tool } from '../types';
 import type { BabyPandaAgent } from '../agent';
 import { read, edit, glob, del, list, write, mkdir } from './filesystem';
 import { grep } from './grep';
-import { shell } from './shell';
+import { shell, isBackgroundTask } from './shell';
 import { webSearch } from './webSearch';
 import { getWebPage } from './getWebPageContent';
 import { imagePathToURL } from './viewImage';
@@ -543,7 +543,30 @@ export class ToolExecutor {
       });
       return;
     }
-    const rawResult = await shell(parsed.data.command, parsed.data.timeout!);
+    // A background command runs until it finishes or is stopped with
+    // `kill_shell`, so the default timeout does not apply to it. An explicit
+    // timeout is still honoured.
+    const requestedTimeout = call.arguments?.['timeout'];
+    const explicitTimeout = typeof requestedTimeout === 'number' ? requestedTimeout : undefined;
+    const rawResult = await shell({
+      command: parsed.data.command,
+      timeout: parsed.data.isAsync ? explicitTimeout : parsed.data.timeout,
+      isAsync: parsed.data.isAsync,
+    });
+
+    if (isBackgroundTask(rawResult)) {
+      await this.onToolResult({
+        call,
+        content: JSON.stringify({
+          processId: rawResult.id,
+          pid: rawResult.pid,
+          logFilePath: rawResult.logFilePath,
+        }),
+        success: true,
+      });
+      return;
+    }
+
     await this.onToolResult({
       call,
       content: JSON.stringify(rawResult),
