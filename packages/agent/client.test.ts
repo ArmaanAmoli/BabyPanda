@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ReasoningEffort, Role, type MessagesArray } from '@baby-panda/types';
 import { toProviderMessages, BabyPandaClient } from './client';
 import { ProvidersEnum } from './config/models';
+import { MAX_IMAGE_REQUEST_BYTES } from './utils/imageBudget';
 
 const IMAGE = 'data:image/png;base64,AAA=';
 
@@ -488,6 +489,102 @@ describe('per-request image budget', () => {
         { type: 'image_url', image_url: { url: 'data:image/png;base64,CCC=' } },
         { type: 'image_url', image_url: { url: 'data:image/png;base64,DDD=' } },
         { type: 'image_url', image_url: { url: 'data:image/png;base64,EEE=' } },
+      ]);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('the body carries the newest images within the byte budget', async () => {
+    // Synthetic data URLs whose combined length is well over a few KB but well
+    // under the default 19,660,800-byte budget. The drop path is forwarded by
+    // buildRequestBody via client.maxImageBytes and is pinned by the test
+    // below; this one asserts the default-budget behaviour: every image in the
+    // history survives in history order and the sum of their data URL lengths
+    // stays within the budget.
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      const client = clientFor(baseUrl);
+      const images = Array.from({ length: 4 }, (_, index) => ({
+        type: 'image' as const,
+        image: 'data:image/png;base64,' + 'A'.repeat(1024 * (index + 1)),
+      }));
+      const result = await client.chatCompletion(
+        [
+          { role: Role.user, content: [images[0]!] },
+          { role: Role.user, content: [images[1]!] },
+          { role: Role.user, content: [images[2]!, images[3]!] },
+        ],
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBeFalsy();
+      const messages = body.messages as { content: unknown }[];
+      const survivingUrls = messages.flatMap((message) => {
+        if (!Array.isArray(message.content)) return [];
+        return (message.content as { type?: string; image_url?: { url: string } }[])
+          .filter((part) => part.type === 'image_url')
+          .map((part) => part.image_url!.url);
+      });
+      // Survivors are the newest of the history, in order, and nothing was lost.
+      expect(survivingUrls).toEqual(images.map((part) => part.image));
+      expect(survivingUrls.reduce((total, url) => total + url.length, 0)).toBeLessThanOrEqual(
+        MAX_IMAGE_REQUEST_BYTES,
+      );
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a client-pinned byte budget drops the oldest images and keeps the newest within it', async () => {
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      const client = clientFor(baseUrl);
+      client.maxImageBytes = 200;
+      // Each data URL is exactly 100 bytes, so the two newest fit the
+      // 200-byte budget and the oldest does not.
+      const url = (fill: string) => `data:image/png;base64,${fill.repeat(78)}`;
+      expect(url('A')).toHaveLength(100);
+      const images = ['A', 'B', 'C'].map((fill) => ({
+        type: 'image' as const,
+        image: url(fill),
+      }));
+      const history: MessagesArray = [
+        { role: Role.user, content: [images[0]!] },
+        { role: Role.user, content: [images[1]!] },
+        { role: Role.user, content: [images[2]!] },
+      ];
+      const result = await client.chatCompletion(
+        history,
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBeFalsy();
+      const messages = body.messages as { role: string; content: unknown }[];
+      // The oldest image became the size placeholder ...
+      expect(messages[0]?.content).toEqual([
+        {
+          type: 'text',
+          text: '[image omitted: this request would exceed the image size budget. Call view_image again to see it.]',
+        },
+      ]);
+      // ... and the two newest are kept as image_url parts, in history order.
+      expect(messages[1]?.content).toEqual([{ type: 'image_url', image_url: { url: url('B') } }]);
+      expect(messages[2]?.content).toEqual([{ type: 'image_url', image_url: { url: url('C') } }]);
+      // The input history was not mutated: the original objects still hold
+      // their image parts.
+      expect(history).toEqual([
+        { role: Role.user, content: [{ type: 'image', image: url('A') }] },
+        { role: Role.user, content: [{ type: 'image', image: url('B') }] },
+        { role: Role.user, content: [{ type: 'image', image: url('C') }] },
       ]);
     } finally {
       server.stop();
