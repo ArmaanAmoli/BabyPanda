@@ -158,6 +158,28 @@ const page: DocPage = {
       title: 'Two entries carry caveats',
       text: '`nvidia/nemotron-3.5-lightning-30b-a3b` documents no `reasoning_effort` field at all, so its list is a placeholder and the agent cannot drive it until the client stops sending tool fields it has no `tool` role for. `moonshotai/kimi-k3.1-pro` sets `additionalProperties: false` and fixes temperature server-side, so the OpenAI extension fields are omitted for it rather than failing the request.',
     },
+    { kind: 'heading', level: 2, text: 'Sub-agent models' },
+    {
+      kind: 'p',
+      text: 'The `sub_agent` tool runs on a smaller set of models than the ones available with `/model`. The list lives in `SUBAGENT_MODELS` in `packages/agent/config/models.ts` and is what the tool advertises as its model enum, so the parent agent can only spawn a sub-agent on one of these:',
+    },
+    {
+      kind: 'table',
+      head: ['Sub-agent model', 'Reasoning efforts'],
+      rows: [
+        ['`nvidia/nemotron-3.5-super-vl-120b-a12b`', '`none` `low` `high`'],
+        [
+          '`thinkingmachines/inkling-2-mini`',
+          '`none` `minimal` `low` `medium` `high` `xhigh` `max`',
+        ],
+        ['`thinkingmachines/inkling-2-small`', '`low` `medium` `high` `xhigh` `max`'],
+        ['`qwen/qwen4-35b-a3b`', '`none` `low` `high` `xhigh`'],
+      ],
+    },
+    {
+      kind: 'p',
+      text: 'The effort is validated against the selected model’s own list before the run starts, so a model is never asked for an effort its endpoint would reject. A sub-agent also takes its context window from the model it runs on, not from the session’s model.',
+    },
     {
       kind: 'callout',
       variant: 'note',
