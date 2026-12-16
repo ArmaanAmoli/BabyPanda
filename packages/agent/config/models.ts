@@ -109,6 +109,7 @@ export const SUBAGENT_MODELS = [
   'nvidia/nemotron-3.5-super-vl-120b-a12b',
   'thinkingmachines/inkling-2-mini',
   'thinkingmachines/inkling-2-small',
+  'qwen/qwen4-35b-a3b',
 ] as const;
 
 /**

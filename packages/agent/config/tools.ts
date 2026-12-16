@@ -486,7 +486,8 @@ export const baseTools: ModelTool[] = [
             description:
               'The model the subagent runs on. Each model accepts its own reasoning efforts: ' +
               'Nemotron Super VL120 accepts none | low | high; Inkling-2 Mini accepts none | minimal | low | medium | high | xhigh | max; ' +
-              'Inkling-2 Small accepts low | medium | high | xhigh | max. Choose the model first, then pick a reasoning effort from that model’s list.',
+              'Inkling-2 Small accepts low | medium | high | xhigh | max; ' +
+              'Qwen4-35B-A3B accepts none | low | high | xhigh. Choose the model first, then pick a reasoning effort from that model’s list.',
           },
           reasoningEffort: {
             type: 'string',
@@ -495,6 +496,7 @@ export const baseTools: ModelTool[] = [
               'Nemotron Super VL120: none | low | high. ' +
               'Inkling-2 Mini: none | minimal | low | medium | high | xhigh | max. ' +
               'Inkling-2 Small: low | medium | high | xhigh | max. ' +
+              'Qwen4-35B-A3B: none | low | high | xhigh. ' +
               'Choose an effort that the selected model accepts; it is validated at runtime.',
           },
         },

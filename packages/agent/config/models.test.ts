@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Models, ModelsSchema, ProvidersEnum, getProviderModels } from './models';
+import { Models, ModelsSchema, ProvidersEnum, SUBAGENT_MODELS, getProviderModels } from './models';
 
 /** Every model the catalogue offers, with the `max_tokens` budget it declares. */
 function budgets(): Record<string, number> {
@@ -56,5 +56,16 @@ describe('Models catalogue', () => {
     const models = getProviderModels(ProvidersEnum.Nvidia);
     expect(models).not.toContain('meta/muse-glimmer-30b');
     expect(models).not.toContain('mistralai/mistral-large-4-1t-a52b');
+  });
+
+  test('every sub-agent model exists in the catalogue with its own efforts', () => {
+    // The sub_agent tool advertises these ids as its model enum, so one that
+    // is missing from the catalogue would fail only when a run picks it.
+    const parsed = ModelsSchema.parse(Models);
+    for (const model of SUBAGENT_MODELS) {
+      const details = parsed[ProvidersEnum.Nvidia].models[model];
+      expect(details).toBeDefined();
+      expect(details!.reasoningEfforts.length).toBeGreaterThan(0);
+    }
   });
 });
