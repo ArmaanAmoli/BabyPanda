@@ -50,7 +50,7 @@ describe('panda banner', () => {
 		for (const marker of [
 			'ready',
 			'terminal coding agent',
-			'v0.0.5',
+			'v0.0.6',
 			'BABY',
 			'PANDA',
 		]) {
@@ -130,7 +130,7 @@ describe('panda banner', () => {
 	 * the digest as well.
 	 */
 	test('the rasterised artwork has not drifted from the reference', () => {
-		expect(checksum(pandaBannerRows(SESSION, 200))).toBe('b717e84570a7b634');
-		expect(checksum(pandaBannerRows(SESSION, 80))).toBe('5dd0dd4a04d5f450');
+		expect(checksum(pandaBannerRows(SESSION, 200))).toBe('91fc48a1d48f7456');
+		expect(checksum(pandaBannerRows(SESSION, 80))).toBe('748aae666de9aca4');
 	});
 });
