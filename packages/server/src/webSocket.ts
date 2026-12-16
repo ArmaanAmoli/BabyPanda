@@ -284,6 +284,17 @@ const websocketHandler = (c: Context, next: Next) => {
                 );
               }
             }
+            if (setting.bypassPermissions !== undefined && agent) {
+              agent.setBypassPermissions(setting.bypassPermissions);
+              // Authoritative acknowledgement, mirroring the model-setting
+              // push: the CLI re-syncs its badge from getModelState().
+              wsCollection.get(sessionId)?.send(
+                JSON.stringify({
+                  eventType: WsEventTypes.setting,
+                  payload: agent.getModelState(),
+                }),
+              );
+            }
           }
         }
       },
