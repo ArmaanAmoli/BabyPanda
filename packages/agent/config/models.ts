@@ -109,6 +109,7 @@ export const SUBAGENT_MODELS = [
   'nvidia/nemotron-3.5-super-vl-120b-a12b',
   'thinkingmachines/inkling-2-mini',
   'thinkingmachines/inkling-2-small',
+  'qwen/qwen4-35b-a3b',
 ] as const;
 
 /**
@@ -210,6 +211,24 @@ export const Models: ModelsType = {
         // `medium` are outside its enum and would be rejected.
         reasoningEfforts: [ReasoningEffort.low, ReasoningEffort.high, ReasoningEffort.max],
         supportsOpenAiExtensions: false,
+        multimodal: true,
+      },
+      'qwen/qwen4-35b-a3b': {
+        contextLength: 1_000_000,
+        // The schema allows up to 1048576 -- the entire context window -- but
+        // also states that input plus generated tokens must fit inside it, so
+        // the documented maximum cannot be used as an output budget. 65536
+        // leaves 983,040 tokens for the prompt.
+        setting: { maxTokens: 65_536 },
+        // Verified against the endpoint: `none` (thinking off, no
+        // reasoning_content returned), `low`, `high` and `xhigh` are accepted;
+        // `medium`, `minimal` and `max` are rejected with a 400.
+        reasoningEfforts: [
+          ReasoningEffort.none,
+          ReasoningEffort.low,
+          ReasoningEffort.high,
+          ReasoningEffort.xhigh,
+        ],
         multimodal: true,
       },
       'thinkingmachines/inkling-2-mini': {

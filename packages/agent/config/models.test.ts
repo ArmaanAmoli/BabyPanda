@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Models, ModelsSchema, ProvidersEnum, getProviderModels } from './models';
+import { Models, ModelsSchema, ProvidersEnum, SUBAGENT_MODELS, getProviderModels } from './models';
 
 /** Every model the catalogue offers, with the `max_tokens` budget it declares. */
 function budgets(): Record<string, number> {
@@ -25,6 +25,7 @@ describe('Models catalogue', () => {
       'nvidia/nemotron-3.5-super-vl-120b-a12b': 65_536,
       'minimaxai/minimax-m3.1-flash': 32_768,
       'moonshotai/kimi-k3.1-pro': 65_536,
+      'qwen/qwen4-35b-a3b': 65_536,
       'thinkingmachines/inkling-2-mini': 16_384,
       'thinkingmachines/inkling-2-small': 16_384,
     });
@@ -55,5 +56,16 @@ describe('Models catalogue', () => {
     const models = getProviderModels(ProvidersEnum.Nvidia);
     expect(models).not.toContain('meta/muse-glimmer-30b');
     expect(models).not.toContain('mistralai/mistral-large-4-1t-a52b');
+  });
+
+  test('every sub-agent model exists in the catalogue with its own efforts', () => {
+    // The sub_agent tool advertises these ids as its model enum, so one that
+    // is missing from the catalogue would fail only when a run picks it.
+    const parsed = ModelsSchema.parse(Models);
+    for (const model of SUBAGENT_MODELS) {
+      const details = parsed[ProvidersEnum.Nvidia].models[model];
+      expect(details).toBeDefined();
+      expect(details!.reasoningEfforts.length).toBeGreaterThan(0);
+    }
   });
 });

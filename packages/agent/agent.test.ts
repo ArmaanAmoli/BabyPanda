@@ -1060,6 +1060,108 @@ describe('subagent tool results', () => {
       server.stop();
     }
   });
+
+  test('a qwen subagent runs on its own model, effort and budget', async () => {
+    persistedMessages.length = 0;
+    createdSessions.length = 0;
+    deletedSessions.length = 0;
+    const requestBodies: Record<string, unknown>[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        requestBodies.push(body);
+        const messages = (body.messages ?? []) as { role?: string; content?: unknown }[];
+
+        if (messages.some((message) => message.role === 'tool')) {
+          return sseResponse([
+            {
+              choices: [
+                { delta: { content: 'Parent received the result.' }, finish_reason: 'stop' },
+              ],
+            },
+          ]);
+        }
+
+        if (
+          messages.some(
+            (message) =>
+              message.role === 'system' &&
+              typeof message.content === 'string' &&
+              message.content.includes('You are an Explore subagent.'),
+          )
+        ) {
+          return sseResponse([
+            { choices: [{ delta: { content: 'Found it.' }, finish_reason: 'stop' }] },
+          ]);
+        }
+
+        return sseResponse([
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call-subagent-qwen',
+                      type: 'function',
+                      function: {
+                        name: 'sub_agent',
+                        arguments: JSON.stringify({
+                          name: 'qwen-scan',
+                          purpose: 'Explore',
+                          prompt: 'Scan the project.',
+                          model: 'qwen/qwen4-35b-a3b',
+                          reasoningEffort: 'xhigh',
+                        }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: null,
+              },
+            ],
+          },
+          { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+        ]);
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-subagent-qwen',
+      );
+      await agent.init();
+      await agent.message({ role: Role.user, content: 'Delegate this to a Qwen subagent.' });
+
+      const storedToolMessage = persistedMessages.find(
+        (message) => message.role === Role.tool && message.content.includes('call-subagent-qwen'),
+      );
+      expect(storedToolMessage).toBeDefined();
+      const toolRecord = JSON.parse(storedToolMessage!.content) as { content: string };
+      const result = JSON.parse(toolRecord.content) as {
+        model: string;
+        reasoningEffort: string;
+        content: string;
+        success: boolean;
+      };
+      expect(result.model).toBe('qwen/qwen4-35b-a3b');
+      expect(result.reasoningEffort).toBe('xhigh');
+      expect(result.content).toBe('Found it.');
+      expect(result.success).toBe(true);
+
+      // The subagent's own request carries the qwen model, its own max_tokens
+      // budget and the effort it was asked for.
+      const subagentBody = requestBodies.find((body) => body.model === 'qwen/qwen4-35b-a3b');
+      expect(subagentBody).toBeDefined();
+      expect(subagentBody!.max_tokens).toBe(65_536);
+      expect(subagentBody!.reasoning_effort).toBe('xhigh');
+    } finally {
+      server.stop();
+    }
+  });
 });
 
 describe('view_image tool', () => {

@@ -124,6 +124,15 @@ const page: DocPage = {
           'Yes',
         ],
         [
+          '`qwen/qwen4-35b-a3b`',
+          '1,000,000',
+          '65,536',
+          '0.5',
+          '1',
+          '`none` `low` `high` `xhigh`',
+          'Yes',
+        ],
+        [
           '`thinkingmachines/inkling-2-mini`',
           '1,000,000',
           '16,384',
@@ -149,11 +158,33 @@ const page: DocPage = {
       title: 'Two entries carry caveats',
       text: '`nvidia/nemotron-3.5-lightning-30b-a3b` documents no `reasoning_effort` field at all, so its list is a placeholder and the agent cannot drive it until the client stops sending tool fields it has no `tool` role for. `moonshotai/kimi-k3.1-pro` sets `additionalProperties: false` and fixes temperature server-side, so the OpenAI extension fields are omitted for it rather than failing the request.',
     },
+    { kind: 'heading', level: 2, text: 'Sub-agent models' },
+    {
+      kind: 'p',
+      text: 'The `sub_agent` tool runs on a smaller set of models than the ones available with `/model`. The list lives in `SUBAGENT_MODELS` in `packages/agent/config/models.ts` and is what the tool advertises as its model enum, so the parent agent can only spawn a sub-agent on one of these:',
+    },
+    {
+      kind: 'table',
+      head: ['Sub-agent model', 'Reasoning efforts'],
+      rows: [
+        ['`nvidia/nemotron-3.5-super-vl-120b-a12b`', '`none` `low` `high`'],
+        [
+          '`thinkingmachines/inkling-2-mini`',
+          '`none` `minimal` `low` `medium` `high` `xhigh` `max`',
+        ],
+        ['`thinkingmachines/inkling-2-small`', '`low` `medium` `high` `xhigh` `max`'],
+        ['`qwen/qwen4-35b-a3b`', '`none` `low` `high` `xhigh`'],
+      ],
+    },
+    {
+      kind: 'p',
+      text: 'The effort is validated against the selected model’s own list before the run starts, so a model is never asked for an effort its endpoint would reject. A sub-agent also takes its context window from the model it runs on, not from the session’s model.',
+    },
     {
       kind: 'callout',
       variant: 'note',
       title: 'Where the budgets come from',
-      text: 'Most values are the ceiling NVIDIA publishes for that model: kimi-k3.1-pro caps `max_tokens` at 65,536, Nemotron 3.5 Super VL at 131,072, and Nemotron 3 Ultra / 3.5 Lightning at 32,768. Where a model publishes no maximum — GLM-5.3-Flash and MiniMax-M3.1-Flash — the number is a chosen budget, not a documented limit. Step 5 Preview publishes a maximum equal to its whole context window while also requiring prompt plus output to fit inside it, so its budget is set well below that to leave room for the prompt. Inkling 2 Mini publishes no maximum and defaults to 1,024; Inkling 2 Small allows up to 131,072 but also defaults to 1,024. Those defaults are too small for a coding agent once reasoning tokens count against the budget, so both models use a chosen 16,384 budget.',
+      text: 'Most values are the ceiling NVIDIA publishes for that model: kimi-k3.1-pro caps `max_tokens` at 65,536, Nemotron 3.5 Super VL at 131,072, and Nemotron 3 Ultra / 3.5 Lightning at 32,768. Where a model publishes no maximum — GLM-5.3-Flash and MiniMax-M3.1-Flash — the number is a chosen budget, not a documented limit. Step 5 Preview and Qwen4-35B-A3B publish a maximum equal to their whole context window while also requiring prompt plus output to fit inside it, so their budgets are set well below that to leave room for the prompt. Inkling 2 Mini publishes no maximum and defaults to 1,024; Inkling 2 Small allows up to 131,072 but also defaults to 1,024. Those defaults are too small for a coding agent once reasoning tokens count against the budget, so both models use a chosen 16,384 budget.',
     },
     { kind: 'heading', level: 2, text: 'Reasoning effort' },
     {
@@ -162,7 +193,7 @@ const page: DocPage = {
     },
     {
       kind: 'p',
-      text: 'The default effort is `none`, which not every model accepts — MiniMax answers it with a 400 — so the agent validates the default against the model’s own list on startup and falls back to the first entry that is accepted.',
+      text: 'The default effort is `none`, which not every model accepts — MiniMax answers it with a 400 — so the agent validates the default against the model’s own list on startup and falls back to the first entry that is accepted. `qwen/qwen4-35b-a3b` is the other narrow case: it accepts only `none`, `low`, `high` and `xhigh`, and answers `medium`, `minimal` and `max` with a 400. Its `none` turns the thinking trace off entirely — the reply comes back without any `reasoning_content`.',
     },
     { kind: 'heading', level: 2, text: 'API keys' },
     {
