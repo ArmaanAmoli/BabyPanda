@@ -3,6 +3,8 @@ import {
 	MAIN_VIEW,
 	buildViewOptions,
 	cycleView,
+	hasMultipleViews,
+	isViewSelectorActive,
 	viewLabel,
 } from './viewSelector';
 
@@ -26,6 +28,44 @@ describe('buildViewOptions', () => {
 
 	test('with no subagents there is only main, so the selector stays hidden', () => {
 		expect(buildViewOptions([])).toEqual([{id: MAIN_VIEW, label: MAIN_VIEW}]);
+	});
+});
+
+describe('hasMultipleViews', () => {
+	test('false while there is only the parent transcript', () => {
+		expect(hasMultipleViews(buildViewOptions([]))).toBe(false);
+	});
+
+	test('true once a subagent has been spawned', () => {
+		expect(
+			hasMultipleViews(
+				buildViewOptions([{callId: 'call-1', name: 'auth-map'}]),
+			),
+		).toBe(true);
+	});
+});
+
+describe('isViewSelectorActive', () => {
+	const multi = buildViewOptions([{callId: 'call-1', name: 'auth-map'}]);
+	const mainOnly = buildViewOptions([]);
+
+	test('inactive while there is only main to show', () => {
+		expect(isViewSelectorActive(mainOnly, true, false)).toBe(false);
+		expect(isViewSelectorActive(mainOnly, false, true)).toBe(false);
+	});
+
+	test('active while the prompt is empty and there is more than main', () => {
+		expect(isViewSelectorActive(multi, true, false)).toBe(true);
+	});
+
+	test('active while the box is disabled, even with text in the prompt', () => {
+		// A disabled box (a subagent's transcript on screen) must never trap the
+		// user: the selector owns the keys regardless of leftover text.
+		expect(isViewSelectorActive(multi, false, true)).toBe(true);
+	});
+
+	test('inactive once the editor has text and the box is enabled', () => {
+		expect(isViewSelectorActive(multi, false, false)).toBe(false);
 	});
 });
 

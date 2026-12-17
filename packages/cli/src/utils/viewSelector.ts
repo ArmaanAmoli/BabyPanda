@@ -35,6 +35,34 @@ export function viewLabel(options: readonly ViewOption[], id: ViewId): string {
 	return options.find(option => option.id === id)?.label ?? id;
 }
 
+/**
+ * Whether there is more than the parent transcript to switch to — i.e. whether
+ * the view selector is offered at all. The single source of truth for the
+ * `length > 1` check, so the row, the prompt box and the key-ownership rule
+ * all agree on when a selector exists.
+ */
+export function hasMultipleViews(options: readonly ViewOption[]): boolean {
+	return options.length > 1;
+}
+
+/**
+ * Whether the view selector owns the arrow keys and Enter right now.
+ *
+ * The selector only borrows those keys when the editor cannot use them: the
+ * prompt is empty, or the box is disabled while a subagent's transcript is on
+ * screen. It is offered at all only once there is more than `main` to switch
+ * to. `App` computes this once and hands the result to both the prompt box
+ * (which answers the keys) and the responding row (which draws the hint), so
+ * the hint and the keys can never drift apart.
+ */
+export function isViewSelectorActive(
+	options: readonly ViewOption[],
+	promptEmpty: boolean,
+	promptDisabled: boolean,
+): boolean {
+	return hasMultipleViews(options) && (promptEmpty || promptDisabled);
+}
+
 /** Cyclic move through `options`; `direction` is +1 (down) or -1 (up). */
 export function cycleView(
 	options: readonly ViewOption[],
