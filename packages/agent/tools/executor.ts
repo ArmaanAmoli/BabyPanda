@@ -228,20 +228,18 @@ function invalidArgs(
 /**
  * The timeout a shell call runs under.
  *
- * A background command runs until it finishes or is stopped, so it only
- * gets a timeout when the model asked for one. That is read off the raw
- * arguments rather than the parsed ones, because the parsed schema fills
- * in a default — and a default that reaches a background command stops it
- * after two minutes, which is the opposite of what it is for.
+ * A background command runs until it finishes or is stopped with
+ * `kill_shell`, so it has no timeout at all. The timeout the model sent is
+ * not applied to it: that argument is filled in on its own — a schema
+ * default, or a model that copies the number out of the description — and
+ * a cap the model never really asked for would stop a dev server after
+ * two minutes.
  */
 export function resolveShellTimeout(
-  args: Record<string, unknown> | undefined,
   parsedTimeout: number | undefined,
   isAsync: boolean,
 ): number | undefined {
-  if (!isAsync) return parsedTimeout;
-  const requested = args?.['timeout'];
-  return typeof requested === 'number' ? requested : undefined;
+  return isAsync ? undefined : parsedTimeout;
 }
 
 /**
@@ -584,9 +582,9 @@ export class ToolExecutor {
       return;
     }
     // A background command runs until it finishes or is stopped with
-    // `kill_shell`, so the default timeout does not apply to it. An explicit
-    // timeout is still honoured.
-    const timeout = resolveShellTimeout(call.arguments, parsed.data.timeout, parsed.data.isAsync);
+    // `kill_shell`, so it has no timeout. A foreground command gets the
+    // default one.
+    const timeout = resolveShellTimeout(parsed.data.timeout, parsed.data.isAsync);
     const rawResult = await shell({
       command: parsed.data.command,
       timeout,

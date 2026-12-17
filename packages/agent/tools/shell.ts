@@ -39,6 +39,10 @@ export interface BackgroundTask {
 
 export interface ShellArgs {
   command: string;
+  /**
+   * How long a foreground command may run. A background command has no
+   * timeout: it runs until it finishes or it is stopped.
+   */
   timeout?: number;
   isAsync?: boolean;
   /**
@@ -107,6 +111,11 @@ export async function shell({
   timeout,
   onExit,
 }: ShellArgs): Promise<ShellResult | BackgroundTask> {
+  // A background command runs until it finishes or is stopped with
+  // `kill_shell`, so it never gets a timeout: a cap that reaches it stops a
+  // dev server or a watcher after two minutes.
+  const effectiveTimeout = isAsync ? undefined : timeout;
+
   // The log file is prepared before the command starts: the output pipes are
   // attached the moment the child is spawned, and whatever the child wrote
   // before that would be lost.
@@ -114,7 +123,7 @@ export async function shell({
 
   const shell = os.platform() === 'win32' ? 'powershell.exe' : 'bash';
   const childProcess = spawn(command, [], {
-    timeout: timeout,
+    timeout: effectiveTimeout,
     cwd: process.cwd(),
     shell,
     // A new session with no controlling terminal: the child can never open

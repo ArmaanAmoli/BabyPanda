@@ -103,6 +103,19 @@ describe('background shell', () => {
     expect(task.kill()).toBe(false);
   });
 
+  test('a background command is not stopped by a timeout', async () => {
+    // The timeout belongs to a foreground command. A background one runs
+    // until it finishes or until it is killed, so a cap that reached it
+    // would stop a dev server after two minutes.
+    const result = await shell({ command: 'sleep 1', isAsync: true, timeout: 100 });
+    if (!isBackgroundTask(result)) throw new Error('expected a background task');
+
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(result.exited).toBe(false);
+
+    result.kill();
+  });
+
   test('reports the exit of a command that finished on its own', async () => {
     const exited: string[] = [];
     const result = await shell({
