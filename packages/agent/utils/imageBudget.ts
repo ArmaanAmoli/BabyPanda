@@ -1,5 +1,5 @@
 import { Role } from '@baby-panda/types';
-import type { ProviderMessagesArray } from '../client';
+import type { MessagesArray } from '@baby-panda/types';
 
 /**
  * Per-request image budget.
@@ -16,6 +16,11 @@ import type { ProviderMessagesArray } from '../client';
  * `view_image`, so the model can still fetch them again. Replacing with a
  * text part (rather than deleting the part) also guarantees a message's
  * content array never becomes empty, which endpoints reject.
+ *
+ * The budget works on the INTERNAL message shape, before the conversion to
+ * the provider's `image_url` parts: the internal shape is the one that
+ * knows which file an image lives in, and the placeholder has to be able to
+ * name it.
  *
  * The byte budget below is the same family of failure: NVIDIA's hosted
  * gateway rejects a request body above 25 MiB with HTTP 400.
@@ -34,8 +39,8 @@ import type { ProviderMessagesArray } from '../client';
  * budget.
  *
  * The budget is measured in the BYTES OF THE BASE64 DATA-URL STRINGS that
- * actually go into the request body (`part.image_url.url.length`); base64 is
- * ASCII, so string length == byte length.
+ * actually go into the request body; base64 is ASCII, so string length ==
+ * byte length.
  */
 export const MAX_IMAGE_REQUEST_BYTES = 19_660_800;
 
@@ -56,16 +61,16 @@ function omittedImageSizePlaceholder(): string {
   return '[image omitted: this request would exceed the image size budget. Call view_image again to see it.]';
 }
 
-/** Number of `image_url` parts one message carries (images only ride user messages). */
-function imagePartCount(message: ProviderMessagesArray[number]): number {
+/** Number of image parts one message carries (images only ride user messages). */
+function imagePartCount(message: MessagesArray[number]): number {
   if (message.role !== Role.user) return 0;
   if (!Array.isArray(message.content)) return 0;
-  return message.content.filter((part) => part.type === 'image_url').length;
+  return message.content.filter((part) => part.type === 'image').length;
 }
 
 /**
- * Caps the `image_url` parts of a provider message list at `maxImages`,
- * NVIDIA's per-request image limit for the model.
+ * Caps the image parts of a message list at `maxImages`, NVIDIA's per-request
+ * image limit for the model.
  *
  * Counts the image parts across the whole list in message order; when the
  * total exceeds the limit, the OLDEST (`count - maxImages`) images are
@@ -73,10 +78,7 @@ function imagePartCount(message: ProviderMessagesArray[number]): number {
  * input array and its message objects are never mutated: only messages that
  * actually change are returned as new objects.
  */
-function capImagesByCount(
-  messages: ProviderMessagesArray,
-  maxImages: number,
-): ProviderMessagesArray {
+function capImagesByCount(messages: MessagesArray, maxImages: number): MessagesArray {
   let total = 0;
   for (const message of messages) {
     total += imagePartCount(message);
@@ -89,7 +91,7 @@ function capImagesByCount(
     if (message.role !== Role.user || !Array.isArray(message.content)) return message;
     let changed = false;
     const content = message.content.map((part) => {
-      if (toReplace === 0 || part.type !== 'image_url') return part;
+      if (toReplace === 0 || part.type !== 'image') return part;
       toReplace -= 1;
       changed = true;
       return { type: 'text' as const, text: omittedImagePlaceholder(maxImages) };
@@ -101,8 +103,8 @@ function capImagesByCount(
 }
 
 /**
- * Caps the `image_url` parts of a provider message list at `maxImages` and
- * to `maxImageBytes` of base64 data-URL length together, NVIDIA's per-request
+ * Caps the image parts of a message list at `maxImages` and to
+ * `maxImageBytes` of base64 data-URL length together, NVIDIA's per-request
  * image limit for the model.
  *
  * Phase 1 keeps the NVIDIA count budget: when the total image parts across
@@ -119,10 +121,10 @@ function capImagesByCount(
  * keep their identity. A user message's content array never becomes empty.
  */
 export function capImagesForRequest(
-  messages: ProviderMessagesArray,
+  messages: MessagesArray,
   maxImages: number,
   maxImageBytes: number = MAX_IMAGE_REQUEST_BYTES,
-): ProviderMessagesArray {
+): MessagesArray {
   const phaseOne = capImagesByCount(messages, maxImages);
 
   // Index every surviving image part, oldest first.
@@ -130,8 +132,8 @@ export function capImagesForRequest(
   phaseOne.forEach((message, messageIndex) => {
     if (message.role !== Role.user || !Array.isArray(message.content)) return;
     message.content.forEach((part, partIndex) => {
-      if (part.type === 'image_url') {
-        images.push({ messageIndex, partIndex, bytes: part.image_url.url.length });
+      if (part.type === 'image') {
+        images.push({ messageIndex, partIndex, bytes: part.image.length });
       }
     });
   });
@@ -168,7 +170,7 @@ export function capImagesForRequest(
     if (dropped === undefined) return message;
     if (message.role !== Role.user || !Array.isArray(message.content)) return message;
     const content = message.content.map((part, partIndex) => {
-      if (part.type !== 'image_url' || !dropped.has(partIndex)) return part;
+      if (part.type !== 'image' || !dropped.has(partIndex)) return part;
       return { type: 'text' as const, text: omittedImageSizePlaceholder() };
     });
     return { ...message, content };

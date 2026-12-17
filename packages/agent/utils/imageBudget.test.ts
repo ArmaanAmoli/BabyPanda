@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { Role } from '@baby-panda/types';
-import type { ProviderMessagesArray } from '../client';
+import type { MessagesArray } from '@baby-panda/types';
 import { capImagesForRequest } from './imageBudget';
 
-function imagePart(url: string) {
-  return { type: 'image_url' as const, image_url: { url } };
+function imagePart(image: string) {
+  return { type: 'image' as const, image };
 }
 
 function textPart(text: string) {
@@ -19,9 +19,14 @@ function placeholder(maxImages: number) {
   );
 }
 
+/** The exact placeholder the byte cap substitutes for an image part. */
+function sizePlaceholder() {
+  return '[image omitted: this request would exceed the image size budget. Call view_image again to see it.]';
+}
+
 describe('capImagesForRequest', () => {
   test('under the limit returns the input unchanged', () => {
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       { role: Role.user, content: [imagePart('img-1'), imagePart('img-2')] },
       { role: Role.user, content: 'plain text' },
     ];
@@ -29,7 +34,7 @@ describe('capImagesForRequest', () => {
   });
 
   test('exactly at the limit returns the input unchanged', () => {
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       { role: Role.user, content: [imagePart('img-1'), imagePart('img-2')] },
       { role: Role.user, content: [imagePart('img-3'), imagePart('img-4')] },
     ];
@@ -37,7 +42,7 @@ describe('capImagesForRequest', () => {
   });
 
   test('over the limit replaces the oldest images with the placeholder and keeps the newest', () => {
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       { role: Role.user, content: [imagePart('img-1'), imagePart('img-2')] },
       { role: Role.user, content: [imagePart('img-3'), imagePart('img-4'), imagePart('img-5')] },
     ];
@@ -48,18 +53,18 @@ describe('capImagesForRequest', () => {
       { role: Role.user, content: [imagePart('img-3'), imagePart('img-4'), imagePart('img-5')] },
     ]);
     // The newest four are intact, in order.
-    const imageUrls = capped.flatMap((message) =>
+    const images = capped.flatMap((message) =>
       message.role === Role.user && Array.isArray(message.content)
-        ? message.content.flatMap((part) => (part.type === 'image_url' ? [part.image_url.url] : []))
+        ? message.content.flatMap((part) => (part.type === 'image' ? [part.image] : []))
         : [],
     );
-    expect(imageUrls).toEqual(['img-2', 'img-3', 'img-4', 'img-5']);
+    expect(images).toEqual(['img-2', 'img-3', 'img-4', 'img-5']);
     // A message that lost nothing keeps its identity.
     expect(capped[1]).toBe(messages[1]);
   });
 
   test('a message whose only part was an image still ends up with a non-empty content array', () => {
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       { role: Role.user, content: [imagePart('img-1')] },
       {
         role: Role.user,
@@ -77,7 +82,7 @@ describe('capImagesForRequest', () => {
   });
 
   test('the input array and its messages are not mutated', () => {
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       { role: Role.user, content: [imagePart('img-1'), imagePart('img-2')] },
       { role: Role.assistant, content: 'answer', reasoning_content: '', tool_calls: [] },
     ];
@@ -94,7 +99,7 @@ describe('capImagesForRequest', () => {
   });
 
   test('non-user messages pass through untouched even when the cap applies', () => {
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       { role: Role.system, content: 'sys' },
       {
         role: Role.user,
@@ -122,14 +127,9 @@ describe('capImagesForRequest', () => {
   });
 });
 
-/** Distinct placeholder the byte cap substitutes for an image part. */
-function sizePlaceholder(): string {
-  return '[image omitted: this request would exceed the image size budget. Call view_image again to see it.]';
-}
-
 describe('capImagesForRequest byte cap', () => {
   test('under the budget returns the input unchanged (identity)', () => {
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       { role: Role.user, content: [imagePart('img-1-aaa'), imagePart('img-2-bbb')] },
       { role: Role.user, content: 'plain text' },
     ];
@@ -138,7 +138,7 @@ describe('capImagesForRequest byte cap', () => {
 
   test('exactly at the budget returns the input unchanged', () => {
     // Two images whose data URL lengths total exactly the budget.
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       { role: Role.user, content: [imagePart('x'.repeat(50)), imagePart('y'.repeat(50))] },
     ];
     expect(capImagesForRequest(messages, 4, 100)).toBe(messages);
@@ -150,7 +150,7 @@ describe('capImagesForRequest byte cap', () => {
     const oldest = 'o'.repeat(60);
     const middle = 'm'.repeat(30);
     const newest = 'n'.repeat(50);
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       { role: Role.user, content: [imagePart(oldest), imagePart(middle), imagePart(newest)] },
     ];
     const capped = capImagesForRequest(messages, 4, 80);
@@ -160,19 +160,17 @@ describe('capImagesForRequest byte cap', () => {
       content: [textPart(sizePlaceholder()), imagePart(middle), imagePart(newest)],
     });
     // The surviving data URLs stay within the budget and are the newest ones.
-    const kept = (
-      capped[0] as { content: { type: string; image_url?: { url: string } }[] }
-    ).content.filter((part) => part.type === 'image_url');
-    expect(kept.map((part) => part.image_url!.url)).toEqual([middle, newest]);
-    expect(kept.reduce((total, part) => total + part.image_url!.url.length, 0)).toBe(
+    const kept = (capped[0] as { content: { type: string; image?: string }[] }).content.filter(
+      (part) => part.type === 'image',
+    );
+    expect(kept.map((part) => part.image!)).toEqual([middle, newest]);
+    expect(kept.reduce((total, part) => total + part.image!.length, 0)).toBe(
       middle.length + newest.length,
     );
   });
 
   test('a single image larger than the whole budget is replaced', () => {
-    const messages: ProviderMessagesArray = [
-      { role: Role.user, content: [imagePart('x'.repeat(100))] },
-    ];
+    const messages: MessagesArray = [{ role: Role.user, content: [imagePart('x'.repeat(100))] }];
     const capped = capImagesForRequest(messages, 4, 50);
     expect(capped[0]).toEqual({
       role: Role.user,
@@ -185,7 +183,7 @@ describe('capImagesForRequest byte cap', () => {
     // 3 images against a count budget of 2: the oldest image becomes the count
     // placeholder first. The two survivors then exceed the byte budget, so the
     // middle image is replaced with the SIZE placeholder while the newest stays.
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       {
         role: Role.user,
         content: [
@@ -210,7 +208,7 @@ describe('capImagesForRequest byte cap', () => {
 
   test('the input is not mutated and unchanged messages keep their identity', () => {
     const keptImage = imagePart('x'.repeat(40));
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       { role: Role.system, content: 'sys' },
       { role: Role.user, content: [imagePart('old-' + 'o'.repeat(76))] }, // 80 bytes
       { role: Role.user, content: [keptImage] }, // 40 bytes, newest
@@ -231,7 +229,7 @@ describe('capImagesForRequest byte cap', () => {
   });
 
   test('every user message content array stays non-empty', () => {
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       { role: Role.user, content: [imagePart('x'.repeat(100))] },
       { role: Role.user, content: [imagePart('y'.repeat(10))] },
     ];
@@ -249,7 +247,7 @@ describe('capImagesForRequest byte cap', () => {
   });
 
   test('an image whose data URL alone exceeds the budget is dropped even if it is the only one', () => {
-    const messages: ProviderMessagesArray = [
+    const messages: MessagesArray = [
       { role: Role.user, content: [imagePart('data:image/png;base64,' + 'A'.repeat(300))] },
     ];
     const capped = capImagesForRequest(messages, 4, 200);
@@ -265,12 +263,10 @@ describe('capImagesForRequest byte cap', () => {
   });
 
   test('the count placeholder text is untouched by the byte placeholder', () => {
-    // Budget small enough to drop the newest/oldest image while the count cap
-    // is satisfied, so only the size placeholder appears — and it differs from
-    // the count placeholder the first phase substitutes.
-    const messages: ProviderMessagesArray = [
-      { role: Role.user, content: [imagePart('x'.repeat(60))] },
-    ];
+    // Budget small enough to drop the image while the count cap is satisfied,
+    // so only the size placeholder appears -- and it differs from the count
+    // placeholder the first phase substitutes.
+    const messages: MessagesArray = [{ role: Role.user, content: [imagePart('x'.repeat(60))] }];
     const capped = capImagesForRequest(messages, 4, 50);
     const content = (capped[0] as { content: { type: string; text?: string }[] }).content;
     expect(content).toEqual([{ type: 'text', text: sizePlaceholder() }]);
