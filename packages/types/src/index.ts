@@ -136,6 +136,18 @@ export const TextContentPartSchema = BaseSchema.extend({
 export const ImageContentPartSchema = BaseSchema.extend({
   type: z.literal('image'),
   image: ImageUrlSchema,
+  /**
+   * Absolute path of the file this image lives in, when there is one.
+   *
+   * A request carries only the images that fit the model's per-request
+   * budget; the ones that do not fit are replaced by a placeholder in the
+   * request (the history keeps them). The path is what makes that
+   * recoverable: the placeholder can name the file, so the model can fetch
+   * the image back with `view_image` instead of losing it. Pasted images get
+   * one when they enter the conversation; a `view_image` result carries the
+   * file it read.
+   */
+  path: z.string().optional(),
 });
 
 /**

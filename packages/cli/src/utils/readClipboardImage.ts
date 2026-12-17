@@ -1,4 +1,9 @@
 import {spawn} from 'node:child_process';
+import {
+	MAX_IMAGE_BASE64_BYTES,
+	MAX_IMAGE_DATA_URL_BYTES,
+	MAX_IMAGE_DECODED_BYTES,
+} from '@baby-panda/utils';
 
 /**
  * Reads images from the system clipboard, Linux/WSL only.
@@ -21,8 +26,29 @@ import {spawn} from 'node:child_process';
  * too large.
  */
 
-/** Hard cap on any single source image, in bytes of image data: 20 MB. */
-export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+/**
+ * Hard cap on any single source image, in bytes of image data: 14,745,582
+ * bytes (14.7 MB).
+ *
+ * This is the per-image wire budget (see `@baby-panda/utils`): the image
+ * reaches the model as a base64 data URL, and one image may not carry more
+ * than the whole request's image budget (19,660,800 bytes encoded). The
+ * clipboard check and the agent's check use the same number on purpose --
+ * while they disagreed, a paste the CLI accepted was silently held back by
+ * the agent later, with no error anywhere.
+ */
+export const MAX_IMAGE_BYTES = MAX_IMAGE_DECODED_BYTES;
+
+/**
+ * The cap in both units, for the error message: what the image costs on the
+ * wire and what the picture itself weighs.
+ */
+function imageLimitDescription(): string {
+	return (
+		`${MAX_IMAGE_DATA_URL_BYTES} bytes of base64 data URL ` +
+		`(${MAX_IMAGE_DECODED_BYTES} bytes of image data)`
+	);
+}
 
 /**
  * Cap on images per paste. A prompt carrying more than this is not reviewable
@@ -173,7 +199,9 @@ export function decodeClipboardImages(
 ): ClipboardImage[] {
 	// A native tool's raw stdout can already be ruled out before base64-ing it.
 	if (!base64Output && stdout.length > MAX_IMAGE_BYTES) {
-		throw new Error('Image too large: the clipboard image exceeds 20 MB');
+		throw new Error(
+			`Image too large: the clipboard image exceeds the per-image limit of ${imageLimitDescription()}`,
+		);
 	}
 
 	const blobs = base64Output
@@ -185,13 +213,18 @@ export function decodeClipboardImages(
 		const base64 = blob.replace(/\s+/g, '');
 		if (base64.length === 0) continue;
 
-		// Cheap reject before decoding: base64 expands bytes by 4/3.
-		if (base64.length > 4 * Math.ceil(MAX_IMAGE_BYTES / 3)) {
-			throw new Error('Image too large: the clipboard image exceeds 20 MB');
+		// Cheap reject before decoding: the base64 payload is what the
+		// request carries, so it is measured against the wire budget.
+		if (base64.length > MAX_IMAGE_BASE64_BYTES) {
+			throw new Error(
+				`Image too large: the clipboard image exceeds the per-image limit of ${imageLimitDescription()}`,
+			);
 		}
 		const png = Buffer.from(base64, 'base64');
 		if (png.length > MAX_IMAGE_BYTES) {
-			throw new Error('Image too large: the clipboard image exceeds 20 MB');
+			throw new Error(
+				`Image too large: the clipboard image exceeds the per-image limit of ${imageLimitDescription()}`,
+			);
 		}
 
 		const size = readPngSize(png);

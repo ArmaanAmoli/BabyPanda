@@ -71,6 +71,13 @@ const ModelDetailSchema = z.object({
    */
   supportsOpenAiExtensions: z.boolean().default(true),
   multimodal: z.boolean().default(false),
+  /**
+   * Maximum number of image content parts NVIDIA accepts across an entire
+   * request, including images carried by previous messages. 4 is a
+   * conservative floor, not a documented NVIDIA limit; models whose
+   * documentation records a larger count override it.
+   */
+  maxImages: z.number().int().positive().default(4),
 });
 
 export type ModelDetails = z.infer<typeof ModelDetailSchema>;
@@ -134,6 +141,8 @@ export const Models: ModelsType = {
         // `none`/`minimal`/`medium`/`xhigh` but runs them at `max`.
         reasoningEfforts: [ReasoningEffort.low, ReasoningEffort.high, ReasoningEffort.max],
         multimodal: true,
+        // NVIDIA documents up to 8 images per request for this endpoint.
+        maxImages: 8,
       },
       'stepfun-ai/step-5-preview': {
         contextLength: 1_000_000,
@@ -144,6 +153,8 @@ export const Models: ModelsType = {
         setting: { maxTokens: 65_536 },
         reasoningEfforts: [ReasoningEffort.low, ReasoningEffort.medium, ReasoningEffort.high],
         multimodal: true,
+        // NVIDIA documents at most eight images per request for this model.
+        maxImages: 8,
       },
 
       'nvidia/nemotron-3-ultra-550b-a55b': {
@@ -182,6 +193,10 @@ export const Models: ModelsType = {
         // the contract our request is validated against.
         reasoningEfforts: [ReasoningEffort.none, ReasoningEffort.low, ReasoningEffort.high],
         multimodal: true,
+        // NVIDIA's hosted API reference publishes no per-request image count
+        // for this model (its own NIM docs batch up to 32 page images for
+        // multi-document use); 8 is an internal conservative cap.
+        maxImages: 8,
       },
       'minimaxai/minimax-m3.1-flash': {
         contextLength: 262000,
@@ -199,6 +214,8 @@ export const Models: ModelsType = {
           ReasoningEffort.max,
         ],
         multimodal: true,
+        // NVIDIA documents up to 8 images per request for this model.
+        maxImages: 8,
       },
       'moonshotai/kimi-k3.1-pro': {
         contextLength: 1_000_000,
@@ -212,6 +229,10 @@ export const Models: ModelsType = {
         reasoningEfforts: [ReasoningEffort.low, ReasoningEffort.high, ReasoningEffort.max],
         supportsOpenAiExtensions: false,
         multimodal: true,
+        // NVIDIA documents no per-request image count for this model (upstream
+        // Moonshot limits the request body to 100 MB instead); 8 is an
+        // internal conservative cap aligned with the other NVIDIA models.
+        maxImages: 8,
       },
       'qwen/qwen4-35b-a3b': {
         contextLength: 1_000_000,
@@ -230,6 +251,9 @@ export const Models: ModelsType = {
           ReasoningEffort.xhigh,
         ],
         multimodal: true,
+        // No per-request image count is documented by NVIDIA; 4 is an
+        // internal conservative default, not a documented NVIDIA limit.
+        maxImages: 4,
       },
       'thinkingmachines/inkling-2-mini': {
         contextLength: 1_000_000,
@@ -248,6 +272,10 @@ export const Models: ModelsType = {
           ReasoningEffort.max,
         ],
         multimodal: true,
+        // NVIDIA documents at most four image content parts across the
+        // entire request, including previous messages; repeated images count
+        // separately.
+        maxImages: 4,
       },
       'thinkingmachines/inkling-2-small': {
         contextLength: 1_000_000,
@@ -268,6 +296,10 @@ export const Models: ModelsType = {
           ReasoningEffort.max,
         ],
         multimodal: true,
+        // NVIDIA documents at most four image content parts across the
+        // entire request, including previous messages; repeated images count
+        // separately.
+        maxImages: 4,
       },
     },
   },

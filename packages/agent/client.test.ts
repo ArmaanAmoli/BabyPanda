@@ -2,11 +2,24 @@ import { describe, expect, test } from 'bun:test';
 import { ReasoningEffort, Role, type MessagesArray } from '@baby-panda/types';
 import { toProviderMessages, BabyPandaClient } from './client';
 import { ProvidersEnum } from './config/models';
+import { MAX_IMAGE_REQUEST_BYTES } from './utils/imageBudget';
 
 const IMAGE = 'data:image/png;base64,AAA=';
 
 const MODEL = 'minimaxai/minimax-m3.1-flash';
 const MESSAGES: MessagesArray = [{ role: Role.user, content: 'hi' }];
+
+/**
+ * The placeholder an image that has no file behind it is replaced by. These
+ * tests build their images inline, so none of them carries a path.
+ */
+function noFilePlaceholder(reason: string): string {
+  return (
+    `[image not sent with this request: ${reason}. ` +
+    'This image has no stored file (it was pasted before this agent saved ' +
+    'pasted images, or its file could not be written), so it cannot be fetched again.]'
+  );
+}
 
 /** Starts a local mock server; never touches the real NVIDIA API. */
 function startMockServer(handler: (req: Request) => Response | Promise<Response>) {
@@ -369,6 +382,219 @@ describe('per-model request settings', () => {
       expect(body.temperature).toBeUndefined();
       expect(body.top_p).toBeUndefined();
       expect(body.tool_choice).toBeUndefined();
+    } finally {
+      server.stop();
+    }
+  });
+});
+
+describe('per-request image budget', () => {
+  /** Counts `image_url` parts across every message of a captured request body. */
+  function countImageParts(body: Record<string, unknown>): number {
+    let count = 0;
+    for (const message of body.messages as { content: unknown }[]) {
+      if (!Array.isArray(message.content)) continue;
+      for (const part of message.content as { type?: string }[]) {
+        if (part?.type === 'image_url') count += 1;
+      }
+    }
+    return count;
+  }
+
+  test('a model with budget 8 keeps 8 images untouched and caps 9', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const { server, baseUrl } = startCapturingServer((captured) => bodies.push(captured));
+    try {
+      const client = clientFor(baseUrl);
+      // 8 images against a budget of 8: nothing is replaced.
+      const images = (count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+          type: 'image' as const,
+          image: `data:image/png;base64,img-${index}=`,
+        }));
+      const ok = await client.chatCompletion(
+        [{ role: Role.user, content: images(8) }],
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(ok.systemError).toBeFalsy();
+      expect(countImageParts(bodies[0]!)).toBe(8);
+      const kept = (bodies[0]!.messages as { content: unknown }[])[0]!.content as {
+        type: string;
+        image_url?: { url: string };
+      }[];
+      expect(kept).toEqual(
+        images(8).map((part) => ({ type: 'image_url', image_url: { url: part.image } })),
+      );
+
+      // 9 against 8: they are all in one message, so the message holds back
+      // its newest image and the first eight are kept in order.
+      const over = await client.chatCompletion(
+        [{ role: Role.user, content: images(9) }],
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(over.systemError).toBeFalsy();
+      expect(countImageParts(bodies[1]!)).toBe(8);
+      const capped = (bodies[1]!.messages as { content: unknown }[])[0]!.content as {
+        type: string;
+        image_url?: { url: string };
+        text?: string;
+      }[];
+      expect(capped.slice(0, 8)).toEqual(
+        images(8).map((part) => ({ type: 'image_url', image_url: { url: part.image } })),
+      );
+      expect(capped[8]).toEqual({
+        type: 'text',
+        text: noFilePlaceholder('the message carries more than the maximum of 8 images'),
+      });
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a history with more images than the model allows sends exactly maxImages', async () => {
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      const client = clientFor(baseUrl);
+      // qwen/qwen4-35b-a3b documents no image count, so the catalogue pins it
+      // at the conservative 4; the history below carries 5.
+      const result = await client.chatCompletion(
+        [
+          { role: Role.user, content: [{ type: 'image', image: 'data:image/png;base64,AAA=' }] },
+          {
+            role: Role.user,
+            content: [
+              { type: 'image', image: 'data:image/png;base64,BBB=' },
+              { type: 'image', image: 'data:image/png;base64,CCC=' },
+              { type: 'image', image: 'data:image/png;base64,DDD=' },
+              { type: 'image', image: 'data:image/png;base64,EEE=' },
+            ],
+          },
+        ],
+        'qwen/qwen4-35b-a3b',
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBeFalsy();
+      // Exactly 4 image_url parts across the whole request, never 5.
+      expect(countImageParts(body)).toBe(4);
+      const messages = body.messages as { role: string; content: unknown }[];
+      // The oldest image became the placeholder text ...
+      expect(messages[0]?.content).toEqual([
+        {
+          type: 'text',
+          text: noFilePlaceholder('the request already carries the maximum of 4 images'),
+        },
+      ]);
+      // ... and the newest four are intact, in order.
+      expect(messages[1]?.content).toEqual([
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,BBB=' } },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,CCC=' } },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,DDD=' } },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,EEE=' } },
+      ]);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('the body carries the newest images within the byte budget', async () => {
+    // Synthetic data URLs whose combined length is well over a few KB but well
+    // under the default 19,660,800-byte budget. The drop path is forwarded by
+    // buildRequestBody via client.maxImageBytes and is pinned by the test
+    // below; this one asserts the default-budget behaviour: every image in the
+    // history survives in history order and the sum of their data URL lengths
+    // stays within the budget.
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      const client = clientFor(baseUrl);
+      const images = Array.from({ length: 4 }, (_, index) => ({
+        type: 'image' as const,
+        image: 'data:image/png;base64,' + 'A'.repeat(1024 * (index + 1)),
+      }));
+      const result = await client.chatCompletion(
+        [
+          { role: Role.user, content: [images[0]!] },
+          { role: Role.user, content: [images[1]!] },
+          { role: Role.user, content: [images[2]!, images[3]!] },
+        ],
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBeFalsy();
+      const messages = body.messages as { content: unknown }[];
+      const survivingUrls = messages.flatMap((message) => {
+        if (!Array.isArray(message.content)) return [];
+        return (message.content as { type?: string; image_url?: { url: string } }[])
+          .filter((part) => part.type === 'image_url')
+          .map((part) => part.image_url!.url);
+      });
+      // Survivors are the newest of the history, in order, and nothing was lost.
+      expect(survivingUrls).toEqual(images.map((part) => part.image));
+      expect(survivingUrls.reduce((total, url) => total + url.length, 0)).toBeLessThanOrEqual(
+        MAX_IMAGE_REQUEST_BYTES,
+      );
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a client-pinned byte budget drops the oldest images and keeps the newest within it', async () => {
+    let body: Record<string, unknown> = {};
+    const { server, baseUrl } = startCapturingServer((captured) => {
+      body = captured;
+    });
+    try {
+      const client = clientFor(baseUrl);
+      client.maxImageBytes = 200;
+      // Each data URL is exactly 100 bytes, so the two newest fit the
+      // 200-byte budget and the oldest does not.
+      const url = (fill: string) => `data:image/png;base64,${fill.repeat(78)}`;
+      expect(url('A')).toHaveLength(100);
+      const images = ['A', 'B', 'C'].map((fill) => ({
+        type: 'image' as const,
+        image: url(fill),
+      }));
+      const history: MessagesArray = [
+        { role: Role.user, content: [images[0]!] },
+        { role: Role.user, content: [images[1]!] },
+        { role: Role.user, content: [images[2]!] },
+      ];
+      const result = await client.chatCompletion(
+        history,
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBeFalsy();
+      const messages = body.messages as { role: string; content: unknown }[];
+      // The oldest image became the size placeholder ...
+      expect(messages[0]?.content).toEqual([
+        {
+          type: 'text',
+          text: noFilePlaceholder("it would exceed the request's image size budget"),
+        },
+      ]);
+      // ... and the two newest are kept as image_url parts, in history order.
+      expect(messages[1]?.content).toEqual([{ type: 'image_url', image_url: { url: url('B') } }]);
+      expect(messages[2]?.content).toEqual([{ type: 'image_url', image_url: { url: url('C') } }]);
+      // The input history was not mutated: the original objects still hold
+      // their image parts.
+      expect(history).toEqual([
+        { role: Role.user, content: [{ type: 'image', image: url('A') }] },
+        { role: Role.user, content: [{ type: 'image', image: url('B') }] },
+        { role: Role.user, content: [{ type: 'image', image: url('C') }] },
+      ]);
     } finally {
       server.stop();
     }

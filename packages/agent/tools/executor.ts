@@ -34,7 +34,7 @@ import { grep } from './grep';
 import { shell, isBackgroundTask } from './shell';
 import { webSearch } from './webSearch';
 import { getWebPage } from './getWebPageContent';
-import { imagePathToURL } from './viewImage';
+import { imagePathToURL, resolveImagePath } from './viewImage';
 import { addToMemory } from '../memory/utils/memory';
 import { listNotes, readNotes, writeNotes, editNotes, deleteNotes } from '../memory/utils/notes';
 import { executeSubAgentCall } from './subagent/executeSubAgent';
@@ -695,7 +695,11 @@ export class ToolExecutor {
         isToolResult: true,
         content: [
           { type: 'text', text: `[view_image] ${parsed.data.path}` },
-          { type: 'image', image: dataUrl },
+          // The path travels with the image: an image that does not fit the
+          // request's budget is not deleted, it is replaced by a placeholder
+          // that names the file, so the model can fetch it again with
+          // view_image.
+          { type: 'image', image: dataUrl, path: resolveImagePath(parsed.data.path) },
         ],
       };
       await this.onToolResult({

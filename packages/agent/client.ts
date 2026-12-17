@@ -15,6 +15,7 @@ import { baseTools, type ModelTool } from './config/tools';
 import { DEFAULT_TEMPERATURE, DEFAULT_TOP_P, type ProvidersEnum } from './config/models';
 import getModelDetails from './services/getModelDetails';
 import { toApiMessages } from './utils/cleanMessages';
+import { capImagesForRequest, MAX_IMAGE_REQUEST_BYTES } from './utils/imageBudget';
 
 /** One text part of a multimodal `content` array. */
 // type TextPart = { type: 'text'; text: string };
@@ -109,15 +110,29 @@ function buildRequestBody(
   provider: ProvidersEnum,
   reasoningEffort: ReasoningEffort,
   requestTools: ModelTool[],
+  maxImageBytes: number = MAX_IMAGE_REQUEST_BYTES,
 ): Record<string, unknown> {
   const modelDetails = getModelDetails(provider, model);
+  const apiMessages = toApiMessages(messages);
   const data: Record<string, unknown> = {
     model,
     // Every message is first reduced to the fields its role's schema defines
     // (the live loop holds rich tool records — success, before, stats, ... —
-    // and some endpoints reject messages with extra keys), then image parts
-    // are converted to the provider's image_url shape.
-    messages: toProviderMessages(toApiMessages(messages), modelDetails.multimodal),
+    // and some endpoints reject messages with extra keys). Then the request
+    // is capped at the model's per-request image budget -- the images that
+    // do not fit become a text placeholder naming the file to re-fetch, so
+    // the request never crosses NVIDIA's per-request image limit (a 422
+    // dressed up as content moderation) or the gateway's size ceiling. The
+    // cap runs before the conversion because the placeholder needs the
+    // image's path, which only the internal shape carries. A text-only model
+    // never carries images, so capping it would only leave placeholders for
+    // images that are dropped anyway.
+    messages: toProviderMessages(
+      modelDetails.multimodal
+        ? capImagesForRequest(apiMessages, modelDetails.maxImages, maxImageBytes)
+        : apiMessages,
+      modelDetails.multimodal,
+    ),
     tools: requestTools,
     // Per-model budget. Reasoning tokens count against `max_tokens` on every
     // model here, so this ceiling has to cover the trace, the answer and the
@@ -197,6 +212,11 @@ class BabyPandaClient {
    * it without changing the production backoff.
    */
   rateLimitRetryBaseDelayMs = RATE_LIMIT_RETRY_BASE_DELAY_MS;
+  /**
+   * Per-request byte budget for the base64 data URLs in one request.
+   * Defaults to the shared cap; public so tests can pin a smaller one.
+   */
+  maxImageBytes = MAX_IMAGE_REQUEST_BYTES;
   private options = {};
   constructor({ url, apikey }: UrlApi, sessionId: string) {
     this.url = url;
@@ -243,7 +263,14 @@ class BabyPandaClient {
         // handling entirely and surface as an unhandled rejection in the
         // agent loop, killing the session with a stack trace instead of a
         // readable message.
-        data: buildRequestBody(messages, model, provider, reasoningEffort, requestTools),
+        data: buildRequestBody(
+          messages,
+          model,
+          provider,
+          reasoningEffort,
+          requestTools,
+          this.maxImageBytes,
+        ),
       };
       const response = await axios(options);
       if (response.status === 202) {

@@ -1,6 +1,6 @@
 import { describe, expect, mock, test, beforeEach } from 'bun:test';
 import { Readable } from 'node:stream';
-import { mkdtempSync, mkdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,13 +47,6 @@ mock.module('@baby-panda/db', () => ({
     return {};
   },
   getMessages: async () => [],
-  deleteMostRecentMessage: async (sessionId: string) => {
-    for (let index = persistedMessages.length - 1; index >= 0; index -= 1) {
-      if (persistedMessages[index]?.sessionId !== sessionId) continue;
-      return persistedMessages.splice(index, 1)[0];
-    }
-    return undefined;
-  },
   addProvider: async () => ({}),
   getProviders: async () => [],
   getSessions: async () => [],
@@ -282,154 +275,6 @@ describe('agent loop with a permanent request failure', () => {
   });
 });
 
-describe('NVIDIA content safety recovery', () => {
-  const rejection = () =>
-    new Response(
-      JSON.stringify({ error: { message: 'input rejected by content safety screening' } }),
-      {
-        status: 400,
-        headers: { 'content-type': 'application/json' },
-      },
-    );
-
-  test('deletes the rejected message, informs the user, and retries with an instruction', async () => {
-    persistedMessages.length = 0;
-    const requestBodies: { messages?: { role?: string; content?: unknown }[] }[] = [];
-    const server = Bun.serve({
-      port: 0,
-      fetch: async (request) => {
-        requestBodies.push(
-          (await request.json()) as { messages?: { role?: string; content?: unknown }[] },
-        );
-        if (requestBodies.length === 1) return rejection();
-        return new Response(
-          'data: {"choices":[{"delta":{"content":"Please provide a new request."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
-          { status: 200, headers: { 'content-type': 'text/event-stream' } },
-        );
-      },
-    });
-
-    try {
-      const agent = new BabyPandaAgent(
-        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
-        'test-session-content-safety-recovery',
-      );
-      const errors: string[] = [];
-      const contents: string[] = [];
-      let ended = false;
-      agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
-      agent.on(ContentType.content, (chunk: string) => contents.push(chunk));
-      agent.on('end', () => {
-        ended = true;
-      });
-
-      await agent.message({ role: Role.user, content: 'the rejected input' });
-
-      expect(requestBodies).toHaveLength(2);
-      expect(JSON.stringify(requestBodies[0])).toContain('the rejected input');
-      expect(JSON.stringify(requestBodies[1])).not.toContain('the rejected input');
-      expect(JSON.stringify(requestBodies[1])).toContain(
-        'The previous message was rejected by NVIDIA content safety screening',
-      );
-      expect(errors.join('')).toContain('That message has been deleted');
-      expect(contents.join('')).toBe('Please provide a new request.');
-      expect(ended).toBe(true);
-
-      const sessionRows = persistedMessages.filter(
-        (message) => message.sessionId === 'test-session-content-safety-recovery',
-      );
-      expect(sessionRows.some((message) => message.content.includes('the rejected input'))).toBe(
-        false,
-      );
-      expect(
-        sessionRows.some((message) => message.content.includes('removed from the conversation')),
-      ).toBe(true);
-    } finally {
-      server.stop();
-    }
-  });
-
-  test('a successful response re-arms content safety recovery for a later rejection', async () => {
-    persistedMessages.length = 0;
-    let posts = 0;
-    const server = Bun.serve({
-      port: 0,
-      fetch: () => {
-        posts += 1;
-        if (posts === 1 || posts === 3) return rejection();
-        const finishReason = posts === 2 ? 'length' : 'stop';
-        return new Response(
-          `data: {"choices":[{"delta":{"content":"part ${posts}"},"finish_reason":"${finishReason}"}]}\n\ndata: [DONE]\n\n`,
-          { status: 200, headers: { 'content-type': 'text/event-stream' } },
-        );
-      },
-    });
-
-    try {
-      const agent = new BabyPandaAgent(
-        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
-        'test-session-content-safety-re-arm',
-      );
-      agent.on(ContentType.error, () => {});
-      let ended = false;
-      agent.on('end', () => {
-        ended = true;
-      });
-
-      await agent.message({ role: Role.user, content: 'the rejected input' });
-
-      expect(posts).toBe(4);
-      expect(ended).toBe(true);
-      const recoveryMessages = persistedMessages.filter(
-        (message) =>
-          message.sessionId === 'test-session-content-safety-re-arm' &&
-          message.content.includes('removed from the conversation'),
-      );
-      expect(recoveryMessages).toHaveLength(2);
-    } finally {
-      server.stop();
-    }
-  });
-
-  test('a second rejection ends the turn without deleting more history', async () => {
-    persistedMessages.length = 0;
-    let posts = 0;
-    const server = Bun.serve({
-      port: 0,
-      fetch: () => {
-        posts += 1;
-        return rejection();
-      },
-    });
-
-    try {
-      const agent = new BabyPandaAgent(
-        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
-        'test-session-content-safety-twice',
-      );
-      let ended = false;
-      agent.on(ContentType.error, () => {});
-      agent.on('end', () => {
-        ended = true;
-      });
-
-      await agent.message({ role: Role.user, content: 'the rejected input' });
-
-      expect(posts).toBe(2);
-      expect(ended).toBe(true);
-      const sessionRows = persistedMessages.filter(
-        (message) => message.sessionId === 'test-session-content-safety-twice',
-      );
-      // Only the original input was removed. The recovery instruction remains;
-      // no second deletion or unbounded retry loop is allowed.
-      expect(sessionRows).toHaveLength(1);
-      expect(sessionRows[0]?.content).toContain('removed from the conversation');
-    } finally {
-      server.stop();
-    }
-  });
-});
-
 describe('images and a model that cannot take them', () => {
   const IMAGE_MESSAGE = {
     role: Role.user as const,
@@ -556,7 +401,161 @@ describe('images and a model that cannot take them', () => {
     // the live context, so the assistant reply is appended to it afterwards.
     const sent = client.sentMessages as { content: unknown }[];
     const imageMessage = sent.find((message) => Array.isArray(message.content));
-    expect(imageMessage?.content).toEqual([{ type: 'image', image: 'data:image/png;base64,AAA=' }]);
+    const parts = imageMessage?.content as { type: string; image?: string; path?: string }[];
+    expect(parts[0]?.image).toBe('data:image/png;base64,AAA=');
+    // The pasted image was written to disk and the part points at the file,
+    // so the request budget can name it when the image is dropped from a
+    // request and the model can fetch it back with view_image.
+    expect(parts[0]?.path).toMatch(/image-[0-9a-f]{16}\.png$/);
+    expect(existsSync(parts[0]!.path!)).toBe(true);
+  });
+
+  test('the image budget caps the request body without mutating history', async () => {
+    const sent: { messages?: { role?: string; content?: unknown }[] }[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        sent.push((await request.json()) as (typeof sent)[number]);
+        return new Response(
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-budget',
+      );
+      // 8 is this model's documented per-request budget.
+      await agent.setModel('minimaxai/minimax-m3.1-flash', ProvidersEnum.Nvidia);
+      // A history carrying more images than the budget.
+      const history = (agent as unknown as { messages: MessagesArray }).messages;
+      for (let index = 0; index < 9; index += 1) {
+        history.push({
+          role: Role.user,
+          content: [{ type: 'image' as const, image: `data:image/png;base64,img-${index}=` }],
+        });
+      }
+
+      await agent.message({ role: Role.user, content: 'hi' });
+
+      expect(sent.length).toBeGreaterThan(0);
+      const body = sent[0]!;
+      const imageParts = (body.messages ?? []).flatMap((message) =>
+        Array.isArray(message.content)
+          ? (message.content as { type: string; image_url?: { url: string } }[]).filter(
+              (part) => part.type === 'image_url',
+            )
+          : [],
+      );
+      // Exactly the budget survives, the newest eight in order.
+      expect(imageParts).toHaveLength(8);
+      expect(imageParts.map((part) => part.image_url!.url)).toEqual(
+        Array.from({ length: 8 }, (_, index) => `data:image/png;base64,img-${index + 1}=`),
+      );
+      // The oldest image became the placeholder, not a silent drop.
+      const imageMessages = (body.messages ?? []).filter(
+        (message) => message.role === 'user' && Array.isArray(message.content),
+      );
+      expect(imageMessages[0]!.content).toEqual([
+        {
+          type: 'text',
+          text:
+            '[image not sent with this request: the request already carries the maximum of 8 images. ' +
+            'This image has no stored file (it was pasted before this agent saved ' +
+            'pasted images, or its file could not be written), so it cannot be fetched again.]',
+        },
+      ]);
+      // History is untouched: all nine images are still there, in order.
+      const held = history.flatMap((message) =>
+        Array.isArray(message.content)
+          ? (message.content as { type: string; image?: string }[])
+              .filter((part) => part.type === 'image')
+              .map((part) => part.image!)
+          : [],
+      );
+      expect(held).toEqual(
+        Array.from({ length: 9 }, (_, index) => `data:image/png;base64,img-${index}=`),
+      );
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a multi-image paste keeps the budget in the request and names the file it dropped', async () => {
+    const sent: { messages?: { role?: string; content?: unknown }[] }[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        sent.push((await request.json()) as (typeof sent)[number]);
+        return new Response(
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+    });
+    const imageRoot = mkdtempSync(join(tmpdir(), 'babypanda-agent-images-'));
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-multipaste',
+      );
+      agent.imageRoot = imageRoot;
+      // This model's documented budget is 4 images per request.
+      await agent.setModel('qwen/qwen4-35b-a3b', ProvidersEnum.Nvidia);
+
+      // The user pastes five images in one message.
+      const pasted = Array.from({ length: 5 }, (_, index) => ({
+        type: 'image' as const,
+        image: `data:image/png;base64,${Buffer.from(`paste-${index}`).toString('base64')}`,
+      }));
+      await agent.message({ role: Role.user, content: pasted });
+
+      const body = sent[0]!;
+      const parts = (body.messages ?? []).flatMap((message) =>
+        Array.isArray(message.content)
+          ? (message.content as { type: string; image_url?: { url: string }; text?: string }[])
+          : [],
+      );
+      // Four images ride the request, the fifth is replaced by a placeholder.
+      expect(parts.filter((part) => part.type === 'image_url')).toHaveLength(4);
+      // The images that ride are the first four the user pasted, in the
+      // order they were pasted.
+      expect(
+        parts.filter((part) => part.type === 'image_url').map((part) => part.image_url!.url),
+      ).toEqual(pasted.slice(0, 4).map((part) => part.image));
+      const placeholders = parts.filter((part) => part.type === 'text' && part.text !== undefined);
+      expect(placeholders).toHaveLength(1);
+      // The placeholder names the file the held-back image was written to, so
+      // the model can fetch it back with view_image.
+      const named = placeholders[0]!.text!;
+      expect(named).toContain('Call view_image');
+      const file = /The image is stored at (.+?)\. Call view_image/.exec(named)?.[1];
+      expect(file).toBeDefined();
+      expect(file!.startsWith('/')).toBe(true);
+      expect(existsSync(file!)).toBe(true);
+      // Every pasted image was written to disk, held back or not.
+      const history = (agent as unknown as { messages: MessagesArray }).messages;
+      const held = history.flatMap((message) =>
+        Array.isArray(message.content)
+          ? (message.content as { type: string; path?: string }[])
+              .filter((part) => part.type === 'image')
+              .map((part) => part.path!)
+          : [],
+      );
+      expect(held).toHaveLength(5);
+      for (const path of held) {
+        expect(existsSync(path)).toBe(true);
+      }
+      // The newest paste -- the fifth -- is the one that was held back.
+      expect(named).toContain(held[4]!);
+    } finally {
+      server.stop();
+      rmSync(imageRoot, { recursive: true, force: true });
+    }
   });
 
   test('images already in history are omitted from the request, with a warning', async () => {

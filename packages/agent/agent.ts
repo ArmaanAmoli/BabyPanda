@@ -26,7 +26,6 @@ import {
   createMessage,
   getMostRecentCompactionSummary,
   getWebApiKeys,
-  deleteMostRecentMessage,
   updateSession,
 } from '@baby-panda/db';
 import { Models, ProvidersEnum } from '@agent/config/models';
@@ -36,6 +35,7 @@ import {
   type RawReplyChunkFromLLM,
 } from '@/packages/agent/utils/extractFromRawLLMRes';
 import { cleanMessages, normalizeToolCalls } from './utils/cleanMessages';
+import { persistPastedImages, sessionImagesDir, IMAGE_ROOT } from './utils/pastedImages';
 import { compaction } from '@agent/memory/services/compaction';
 import { projectDir, memoryFile, ensureExistanceOfRequiredFolders } from '@agent/memory/constants';
 import { readFromMemory } from '@agent/memory/utils/memory';
@@ -91,11 +91,6 @@ export interface BackgroundShellProcess {
   /** Writes to the running command's stdin. */
   write: (data: string) => boolean;
 }
-const CONTENT_SAFETY_REJECTION = 'input rejected by content safety screening';
-const CONTENT_SAFETY_RECOVERY_INSTRUCTION =
-  'The previous message was rejected by NVIDIA content safety screening and has been ' +
-  'removed from the conversation. Do not repeat or refer to its contents. Continue ' +
-  'with the most recent valid user request, or ask the user for a new request if none remains.';
 const WEB_TOOLS_UNAVAILABLE_INSTRUCTION =
   'Web search and web page fetching are unavailable: no Exa API key has been ' +
   'configured. Do not attempt to browse the web or claim to have searched it. ' +
@@ -119,10 +114,6 @@ function countImageParts(messages: MessagesArray): number {
   return count;
 }
 
-function isContentSafetyRejection(error: unknown): boolean {
-  return errorToString(error).toLowerCase().includes(CONTENT_SAFETY_REJECTION);
-}
-
 function parseToolArguments(raw: string): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -144,6 +135,12 @@ export class BabyPandaAgent extends EventEmitter {
   private readonly toolExecutor: ToolExecutor;
   private cwd = cwd;
   public projectDirectoryName = '';
+  /**
+   * Root of the per-session image tree. The images land in
+   * `<imageRoot>/<project>/<session>/`; the default is the temp folder, and
+   * it is public so tests can pin it to a temporary folder.
+   */
+  public imageRoot = IMAGE_ROOT;
   protected contextWindow: number = 0;
   public contextWindowUsed: number = 0;
   protected systemInstructions: SystemMessage;
@@ -689,34 +686,6 @@ export class BabyPandaAgent extends EventEmitter {
   }
 
   /**
-   * Removes the message NVIDIA rejected from both history stores and replaces
-   * it with an instruction that lets the model continue without resending the
-   * rejected content. The caller permits this at most once per turn.
-   */
-  private async recoverFromContentSafetyRejection(): Promise<boolean> {
-    const rejectedMessage = this.messages.at(-1);
-    if (!rejectedMessage || rejectedMessage.role === Role.system) return false;
-
-    const deletedMessage = await deleteMostRecentMessage(this.sessionId);
-    if (!deletedMessage) return false;
-    // Rebuild from the database instead of popping by position. Ephemeral
-    // messages such as "Continue" can sit after the rejected persisted row,
-    // and transformed tool rows need not match the stored JSON byte-for-byte.
-    this.messages = await this.createContext();
-    const recoveryMessage: UserMessage = {
-      role: Role.user,
-      content: CONTENT_SAFETY_RECOVERY_INSTRUCTION,
-    };
-    await createMessage(this.sessionId, JSON.stringify(recoveryMessage), Role.user);
-    this.messages.push(recoveryMessage);
-    this.emit(
-      ContentType.error,
-      '\n[NVIDIA content safety screening rejected the last message. That message has been deleted. Retrying with a recovery instruction.]\n',
-    );
-    return true;
-  }
-
-  /**
    * Reports a failure the loop cannot recover from, and ends the turn.
    *
    * Every terminal error path goes through here so the CLI always gets both
@@ -742,7 +711,6 @@ export class BabyPandaAgent extends EventEmitter {
     let retryAttempts = 0;
     let injectContinuePrompt: boolean = false;
     let lastIterationError: string | null = null;
-    let contentSafetyRecoveryAttempted = false;
     while (true) {
       let errorInThisIteration = false;
       if (isRetrying && retryAttempts >= MAX_REQUEST_RETRY) {
@@ -764,8 +732,22 @@ export class BabyPandaAgent extends EventEmitter {
       ) {
         if (this.userMessageQueue.length >= 1) {
           for (const msg of this.userMessageQueue) {
-            await createMessage(this.sessionId, JSON.stringify(msg) ?? '', Role.user);
-            this.messages.push(msg);
+            // A pasted image is written to disk before it enters the
+            // conversation: a request carries only the images that fit its
+            // budget, and only a file on disk can be fetched back with
+            // view_image when an image does not fit. The write also runs the
+            // image through the same checks a view_image result gets.
+            const imagesDir = sessionImagesDir(
+              this.projectDirectoryName,
+              this.sessionId,
+              this.imageRoot,
+            );
+            const { message, errors } = await persistPastedImages(msg, imagesDir);
+            for (const error of errors) {
+              this.emit(ContentType.error, `\n[${error}]\n`);
+            }
+            await createMessage(this.sessionId, JSON.stringify(message) ?? '', Role.user);
+            this.messages.push(message);
           }
           this.userMessageQueue.length = 0;
           // this.messageQueue.push(MessageQueueEvents.answerMessageBreakPreventer);
@@ -860,34 +842,6 @@ export class BabyPandaAgent extends EventEmitter {
           response.error,
         );
         lastIterationError = errorToString(response.error);
-        if (isContentSafetyRejection(response.error)) {
-          if (!contentSafetyRecoveryAttempted) {
-            contentSafetyRecoveryAttempted = true;
-            try {
-              if (await this.recoverFromContentSafetyRejection()) {
-                isRetrying = false;
-                retryAttempts = 0;
-                continue;
-              }
-            } catch (err) {
-              await logError(
-                LogType.agent,
-                this.projectDirectoryName,
-                this.sessionId,
-                'content safety recovery failed',
-                err,
-              );
-              this.failTurn(`content safety recovery failed: ${errorToString(err)}`);
-              break;
-            }
-          }
-          // A second rejection means the remaining context is also unusable.
-          // Never keep deleting history in the hope that a later retry works.
-          this.failTurn(`request failed: ${lastIterationError}`);
-          isRetrying = false;
-          retryAttempts = 0;
-          break;
-        }
         // A deterministic failure -- the request could not even be built, e.g.
         // an image sent to a text-only model -- is reported straight away.
         // Retrying it reproduces the identical error, so spending the retry
@@ -1135,7 +1089,6 @@ export class BabyPandaAgent extends EventEmitter {
       if (!errorInThisIteration) {
         isRetrying = false;
         retryAttempts = 0;
-        contentSafetyRecoveryAttempted = false;
       }
       // only abort if userMessage queue is empty
       if (this.userMessageQueue.length === 0 && toBreak) {
