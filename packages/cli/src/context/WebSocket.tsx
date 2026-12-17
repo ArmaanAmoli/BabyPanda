@@ -128,7 +128,11 @@ export function SocketProvider({children}: ReactChildPropInterface) {
 								if (chunk.bypassPermissions) {
 									// Enabling resolves every pending permission waiter on
 									// the server, so any prompt still on screen is stale.
-									permissions?.setPendingPermissionMessages([]);
+									// Return the previous array when already empty so a
+									// redundant true payload does not force a re-render.
+									permissions?.setPendingPermissionMessages(prev =>
+										prev.length === 0 ? prev : [],
+									);
 								}
 							}
 							if (chunk.end === true) {

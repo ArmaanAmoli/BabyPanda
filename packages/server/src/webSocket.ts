@@ -5,6 +5,7 @@ import { logError } from '@baby-panda/utils';
 import { LogType, PermissionsEnums, WsEventMessageSchema, WsEventTypes } from '@baby-panda/types';
 import { BabyPandaAgent } from '@baby-panda/agent';
 import { getProviders } from '@baby-panda/db';
+import { buildContextUpdatePayload } from './contextUpdate';
 import { Models, ProvidersEnum } from '@agent/config/models';
 import { ContentType, Role } from '@baby-panda/types';
 import type {
@@ -106,8 +107,16 @@ const websocketHandler = (c: Context, next: Next) => {
           const msg: WsCommonMessage = { eventType: WsEventTypes.mcp, payload };
           ws.send(JSON.stringify(msg));
         };
+        // Context updates may be stale relative to a bypass toggle, so the
+        // payload drops bypassPermissions; bypass state is synchronized
+        // only on connect and on explicit toggle acks.
         const onContextUpdate = (state: ReturnType<BabyPandaAgent['getModelState']>) => {
-          ws.send(JSON.stringify({ eventType: WsEventTypes.setting, payload: state }));
+          ws.send(
+            JSON.stringify({
+              eventType: WsEventTypes.setting,
+              payload: buildContextUpdatePayload(state),
+            }),
+          );
         };
         const onSubAgentEvent = (event: SubAgentEvent) => {
           const msg: WsCommonMessage = { eventType: WsEventTypes.subagent, payload: event };
