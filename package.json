@@ -1,6 +1,7 @@
 {
   "name": "@baby-panda",
   "scripts": {
+    "compile":"cd packages/cli/ && bun run build-binary && cd ../../ && packages/cli/bin/babypanda",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "type-check": "bun run --filter '*' type-check",

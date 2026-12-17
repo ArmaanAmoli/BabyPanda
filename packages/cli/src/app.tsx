@@ -65,14 +65,20 @@ import {useMcp} from './context/McpContext';
 import {splitSkillInvocation} from './utils/skillInvocation';
 import {enqueuePendingSkillMessage} from './utils/pendingSkillMessages';
 import {useSettings} from './hooks/useSettings';
-import {useSpinnerFrame} from './components/spinner';
+import {RespondingStatus} from './components/respondingStatus';
 import {activityLabel} from './utils/activityLabel';
+import {activitySignature} from './utils/activitySignature';
 import {useToolCalls} from './hooks/useToolCalls';
 import {getMessageGroups} from './utils/messageGroups';
 import {buildTranscriptBoxes} from './utils/responseSlots';
 import {getSlashMenuHeight, type SlashMenuEntry} from './utils/slashMenuLayout';
 import {useSubAgents} from './context/SubAgents';
-import {buildViewOptions, MAIN_VIEW} from './utils/viewSelector';
+import {
+	buildViewOptions,
+	hasMultipleViews,
+	isViewSelectorActive,
+	MAIN_VIEW,
+} from './utils/viewSelector';
 import {nextBypassPermissions} from './utils/bypass';
 
 const SLASH_COMMANDS: {name: string; description: string}[] = [
@@ -116,9 +122,6 @@ export default function App() {
 		() => buildViewOptions(subagents),
 		[subagents],
 	);
-	// The selector row only exists once there is something besides the parent
-	// transcript to switch to.
-	const showViewSelector = viewOptions.length > 1;
 	const activeSubAgent =
 		activeView === MAIN_VIEW
 			? undefined
@@ -179,10 +182,25 @@ export default function App() {
 	const {toggleGroup} = useToolCallUi();
 	const {toggleReasoning} = useReasoningUi();
 	const responding = settings.responding.responding;
-	const spinnerFrame = useSpinnerFrame(responding);
 	const statusLabel = activityLabel(
 		settings.compaction.compacting,
 		pendingPermissionMessages.length > 0,
+	);
+	// The responding verb rotates only when this changes: the stream switching
+	// between prose and thinking, or a new tool call being appended. Derived
+	// purely from the history, so it is memoised rather than recomputed (with a
+	// tool-batch JSON decode) on every render.
+	const activityKey = React.useMemo(
+		() => activitySignature(messageHistory),
+		[messageHistory],
+	);
+	// Whether the view selector owns the arrows and Enter right now. The
+	// responding row draws the hint from this, and the prompt box answers the
+	// keys from the same predicate, so the two can never disagree.
+	const selectorActive = isViewSelectorActive(
+		viewOptions,
+		isEmptyPrompt(prompt),
+		!promptEnabled,
 	);
 	const transcriptBoxes = buildTranscriptBoxes(viewMessages);
 	const refreshSkills = () => {
@@ -365,6 +383,11 @@ export default function App() {
 		!showKeyMenu &&
 		slashItems.length > 0;
 	const statusHeight = 1;
+	// The responding status row sits just above the prompt box. It only needs a
+	// row of its own while there is something to say: a live activity, or a view
+	// to switch to.
+	const showRespondingRow = responding || hasMultipleViews(viewOptions);
+	const respondingRowHeight = showRespondingRow ? 1 : 0;
 	const promptMaxHeight = Math.min(8, Math.max(3, Math.floor(rows * 0.25)));
 	// While a paste chip is expanded the box grows so the pasted text is actually
 	// readable, still leaving the chat area and status bar at least four rows.
@@ -380,12 +403,9 @@ export default function App() {
 		: promptMaxHeight;
 	const promptWidth = getPromptWrapWidth(columns, PADDING_APP);
 	const promptLineCount = getPromptLineCount(prompt, promptWidth);
-	// The prompt box draws a rule above and below the input, plus the view
-	// selector row while one is offered, so it is exactly that tall.
-	const promptHeight = Math.min(
-		promptCeiling,
-		promptLineCount + 2 + (showViewSelector ? 1 : 0),
-	);
+	// The prompt box draws a rule above and below the input, so it is exactly
+	// that tall. The view selector row now lives above the box, not inside it.
+	const promptHeight = Math.min(promptCeiling, promptLineCount + 2);
 	// the permission box grows with the command length so every option
 	// stays visible; it is capped so the prompt and status bar keep room
 	const permissionContent = pendingPermissionMessages.at(-1)?.content;
@@ -491,6 +511,7 @@ export default function App() {
 		mcpMenuHeight +
 		slashMenuGap +
 		statusHeight +
+		respondingRowHeight +
 		promptHeight +
 		activityHeight +
 		setupBoxHeight +
@@ -1263,6 +1284,22 @@ export default function App() {
 						</>
 					)}
 
+					{/* The live activity sits just above the prompt box: the verb
+					    (or the compaction / permission state) on the left, and the
+					    view selector on the right once there is somewhere to go. */}
+					{showRespondingRow && (
+						<Box height={1} width="100%">
+							<RespondingStatus
+								responding={responding}
+								statusLabel={statusLabel}
+								activityKey={activityKey}
+								viewOptions={viewOptions}
+								pendingView={pendingView}
+								selectorActive={selectorActive}
+							/>
+						</Box>
+					)}
+
 					{!needsProviderKey &&
 						!showWebKeyPrompt &&
 						!showChangeKeyBox &&
@@ -1277,8 +1314,7 @@ export default function App() {
 									maxHeight={promptHeight}
 									menuOpen={showSlashMenu || mcpMenuOpen}
 									onStatus={showClipboardStatus}
-									viewOptions={viewOptions}
-									pendingView={pendingView}
+									selectorActive={selectorActive}
 									onCycleView={cyclePendingView}
 									onApplyView={applyPendingView}
 									// The prompt is the parent agent's, so it stays
@@ -1343,9 +1379,6 @@ export default function App() {
 								reasoningEffort={settings.model.reasoningEffort}
 								contextWindow={settings.model.contextWindow}
 								contextWindowUsed={settings.model.contextWindowUsed}
-								responding={responding}
-								spinnerFrame={spinnerFrame}
-								statusLabel={statusLabel}
 								webSearchOff={webKeyConfigured === false}
 							/>
 						</Box>

@@ -1,12 +1,13 @@
 import {describe, expect, test} from 'bun:test';
 
 /**
- * Component-level coverage for the view selector row in the prompt box.
+ * Component-level coverage for the view selector's keys in the prompt box.
  *
- * The row is the only handle the user has on the subagent view, so what it
- * draws and which keys it takes are both part of the contract: the arrows and
- * Enter belong to it only while the prompt is empty, and to the editor
- * otherwise.
+ * The row that draws the offered view lives above the box (see the responding
+ * status), and the app decides when the selector owns the keys (see
+ * isViewSelectorActive). This box only honours that decision: while
+ * `selectorActive` is set the arrows and Enter cycle and open the offered view,
+ * and otherwise they belong to the editor.
  */
 
 import React from 'react';
@@ -19,7 +20,6 @@ import {MouseProvider} from '../context/MouseContext';
 import {ScrollProvider} from '../context/Scroll';
 import {FilteredStdin} from '../utils/terminal/filterStdin';
 import {textValue} from '../utils/promptValue';
-import {MAIN_VIEW, type ViewOption} from '../utils/viewSelector';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -62,12 +62,6 @@ const ENTER = '\r';
 // eslint-disable-next-line no-control-regex
 const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g;
 
-const OPTIONS: ViewOption[] = [
-	{id: MAIN_VIEW, label: 'main'},
-	{id: 'call-1', label: 'auth-map'},
-	{id: 'call-2', label: 'db-review'},
-];
-
 let emitter: EventEmitter | undefined;
 
 function Harness({
@@ -75,16 +69,14 @@ function Harness({
 	onCycleView,
 	onApplyView,
 	onChange,
-	viewOptions,
-	pendingView,
+	selectorActive,
 	disabled,
 }: {
 	value: ReturnType<typeof textValue>;
 	onCycleView: (direction: 1 | -1) => void;
 	onApplyView: () => void;
 	onChange: () => void;
-	viewOptions: ViewOption[];
-	pendingView: string;
+	selectorActive: boolean;
 	disabled: boolean;
 }) {
 	const context = useStdin() as unknown as {
@@ -98,8 +90,7 @@ function Harness({
 				value={value}
 				onChange={onChange}
 				onSubmit={() => {}}
-				viewOptions={viewOptions}
-				pendingView={pendingView}
+				selectorActive={selectorActive}
 				onCycleView={onCycleView}
 				onApplyView={onApplyView}
 				disabled={disabled}
@@ -110,13 +101,11 @@ function Harness({
 
 async function renderPromptBox({
 	value = textValue(''),
-	viewOptions = OPTIONS,
-	pendingView = MAIN_VIEW,
+	selectorActive = true,
 	disabled = false,
 }: {
 	value?: ReturnType<typeof textValue>;
-	viewOptions?: ViewOption[];
-	pendingView?: string;
+	selectorActive?: boolean;
 	disabled?: boolean;
 } = {}) {
 	emitter = undefined;
@@ -140,8 +129,7 @@ async function renderPromptBox({
 				<ScrollProvider>
 					<Harness
 						value={value}
-						viewOptions={viewOptions}
-						pendingView={pendingView}
+						selectorActive={selectorActive}
 						disabled={disabled}
 						onCycleView={direction => cycled.push(direction)}
 						onApplyView={() => {
@@ -186,35 +174,10 @@ async function renderPromptBox({
 }
 
 describe('prompt box view selector', () => {
-	test('the row names the offered view above the input rule', async () => {
-		const {instance, rows} = await renderPromptBox({
-			pendingView: 'call-1',
-		});
-		const lines = rows();
-
-		expect(lines[0]).toContain('view: auth-map');
-		// The hint is shown while the keys belong to the selector.
-		expect(lines[0]).toContain('↑↓ change · Enter open');
-		// The input rule still separates the row from the input.
-		expect(lines[1]).toMatch(/^─+$/);
-
-		instance.unmount();
-	});
-
-	test('the row is hidden while there is only the main transcript', async () => {
-		const {instance, rows} = await renderPromptBox({
-			viewOptions: [{id: MAIN_VIEW, label: 'main'}],
-		});
-		const lines = rows();
-
-		expect(lines.join('\n')).not.toContain('view:');
-		expect(lines[0]).toMatch(/^─+$/);
-
-		instance.unmount();
-	});
-
 	test('the arrows cycle the offered view and Enter opens it', async () => {
-		const {instance, emit, cycled, applied} = await renderPromptBox();
+		const {instance, emit, cycled, applied} = await renderPromptBox({
+			selectorActive: true,
+		});
 
 		emit(DOWN);
 		await sleep(50);
@@ -231,8 +194,9 @@ describe('prompt box view selector', () => {
 		instance.unmount();
 	});
 
-	test('with text in the prompt the keys belong to the editor again', async () => {
+	test('with the selector inactive the keys belong to the editor again', async () => {
 		const {instance, emit, cycled, applied} = await renderPromptBox({
+			selectorActive: false,
 			value: textValue('half a thought'),
 		});
 
@@ -274,10 +238,13 @@ describe('prompt box while a subagent view is open', () => {
 	});
 
 	test('the selector still works, so the box is never a dead end', async () => {
-		// Text left in the prompt must not trap the user in the subagent view:
-		// while the box is disabled the selector owns the keys regardless.
+		// While the box is disabled the selector owns the keys regardless of
+		// any text left in the prompt, so the user is never trapped in the
+		// subagent view. The app decides that (isViewSelectorActive); here the
+		// box just has to honour it.
 		const {instance, emit, cycled, applied} = await renderPromptBox({
 			disabled: true,
+			selectorActive: true,
 			value: textValue('half a thought'),
 		});
 

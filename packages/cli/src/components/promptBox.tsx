@@ -2,7 +2,7 @@ import React from 'react';
 import {Box, Text, useInput, type DOMElement} from 'ink';
 import {useTerminal} from '../hooks/useTerminal';
 import {useScroll} from '../hooks/useScroll';
-import {RULE_COLOR, TEXT_WHITE} from '../theme';
+import {RULE_COLOR} from '../theme';
 import {getInputColumnWidth} from '../layout';
 import {
 	SCROLLBAR_WIDTH,
@@ -28,12 +28,6 @@ import {
 	MAX_IMAGES_PER_PASTE,
 	readClipboardImages,
 } from '../utils/readClipboardImage';
-import {
-	MAIN_VIEW,
-	viewLabel,
-	type ViewId,
-	type ViewOption,
-} from '../utils/viewSelector';
 
 const CURSOR_COLOR = '#ffffff';
 const SCROLLBAR_TRACK = '│';
@@ -67,12 +61,12 @@ export interface PromptBoxArgs {
 	/** Transient status line for clipboard image pastes (the app's toast). */
 	onStatus?: (message: string) => void;
 	/**
-	 * Views the selector offers: `main` plus one per running subagent. The
-	 * selector row stays hidden while there is only `main` to show.
+	 * Whether the view selector owns the arrows and Enter right now. Computed
+	 * once by the app (see isViewSelectorActive) and shared with the responding
+	 * row, so the keys this box answers to and the hint that row draws can
+	 * never disagree.
 	 */
-	viewOptions?: ViewOption[];
-	/** The view the selector is offering; Enter applies it. */
-	pendingView?: ViewId;
+	selectorActive?: boolean;
 	/** Cycles the offered view; `direction` is +1 (down) or -1 (up). */
 	onCycleView?: (direction: 1 | -1) => void;
 	/** Shows the offered view. */
@@ -846,36 +840,19 @@ export default function PromptBox({
 	maxHeight = 8,
 	menuOpen = false,
 	onStatus,
-	viewOptions = [],
-	pendingView = MAIN_VIEW,
+	selectorActive = false,
 	onCycleView,
 	onApplyView,
 	disabled = false,
 }: PromptBoxArgs) {
 	const terminal = useTerminal();
 	const width = getInputColumnWidth(terminal.columns);
-	// The selector row costs one of the box's rows, so the input shrinks by
-	// exactly that much and the box never grows past `maxHeight`.
-	const showViewRow = viewOptions.length > 1;
-	const inputHeight = Math.max(1, maxHeight - 2 - (showViewRow ? 1 : 0));
-	const empty = isEmptyPrompt(value);
-	// The selector owns the keys whenever the editor cannot use them: an empty
-	// prompt, or a disabled box — where it is the only way back to `main`, even
-	// with text still in the prompt.
-	const selectorActive = showViewRow && (empty || disabled);
-	const viewRow = showViewRow ? (
-		<Box height={1} width="100%" flexShrink={0}>
-			<Text wrap="truncate">
-				<Text dimColor>view: </Text>
-				<Text color={TEXT_WHITE}>{viewLabel(viewOptions, pendingView)}</Text>
-				{selectorActive && <Text dimColor>{'  ↑↓ change · Enter open'}</Text>}
-			</Text>
-		</Box>
-	) : null;
+	// The box is exactly the two rules plus the input, so the input gets every
+	// remaining row and the box never grows past `maxHeight`.
+	const inputHeight = Math.max(1, maxHeight - 2);
 
 	return (
 		<Box flexDirection="column" width="100%" height={maxHeight}>
-			{viewRow}
 			<Text color={RULE_COLOR}>{'─'.repeat(width)}</Text>
 			{active ? (
 				<PromptInput

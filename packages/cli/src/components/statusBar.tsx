@@ -1,7 +1,6 @@
 import React from 'react';
 import {Box, Text} from 'ink';
-import {SPINNER_FRAMES} from './spinner';
-import {STATUS_RUNNING, TEXT_WHITE} from '../theme';
+import {TEXT_WHITE} from '../theme';
 
 /** Colour of the "web search is off" notice; matches the clipboard toast. */
 const WEB_SEARCH_OFF_COLOR = '#f0c674';
@@ -21,10 +20,6 @@ export interface StatusBarProps {
 	reasoningEffort: string;
 	contextWindow: number;
 	contextWindowUsed: number;
-	/** A response is streaming, so the spinner and activity label are shown. */
-	responding: boolean;
-	spinnerFrame: number;
-	statusLabel: string;
 	/** No Exa key is saved, so the web tools stay unavailable. */
 	webSearchOff: boolean;
 }
@@ -47,6 +42,9 @@ function contextUsedPercent(
  * the rest of the row uses, so the two identifiers read as one unit before the
  * model details. When the terminal is too narrow for the whole row, the tail
  * is what goes — never the label.
+ *
+ * The live activity indicator is no longer here: it moved to the responding
+ * status row above the prompt box, so this row is purely descriptive.
  */
 export function StatusBar({
 	sessionId,
@@ -56,19 +54,10 @@ export function StatusBar({
 	reasoningEffort,
 	contextWindow,
 	contextWindowUsed,
-	responding,
-	spinnerFrame,
-	statusLabel,
 	webSearchOff,
 }: StatusBarProps) {
 	return (
 		<Box height={1} paddingX={1}>
-			{responding && (
-				<>
-					<Text color={STATUS_RUNNING}>{SPINNER_FRAMES[spinnerFrame]} </Text>
-					<Text dimColor>{statusLabel} · </Text>
-				</>
-			)}
 			<Text dimColor>
 				Session {sessionId}
 				{sessionName !== '' && ' · '}

@@ -180,14 +180,27 @@ const page: DocPage = {
       kind: 'p',
       text: 'Wheel scrolling chains outwards: once the innermost region under the cursor is exhausted, the remainder passes to the next one out, so a diff viewer scrolled to its end hands the rest of the wheel to the chat. Each notch moves three rows.',
     },
-    { kind: 'heading', level: 2, text: 'Status bar' },
+    { kind: 'heading', level: 2, text: 'Responding status' },
     {
       kind: 'p',
-      text: 'The single row under the prompt carries, in order: a spinner and activity label while a response is streaming, the session id, the session name, the provider, the model, the reasoning effort, the context length and the percentage used. When no Exa key is saved it ends with `web search off (/web-api-keys)`.',
+      text: 'The live activity indicator sits just above the prompt box. While the agent is live it runs one verb from the seasonal list — `Basking`, `Crunching`, `Wading` and so on — drawn in the base colour of the season the verb belongs to (spring, summer, autumn, winter or rainy), with a gloss that sweeps across the characters.',
     },
     {
       kind: 'p',
-      text: 'The activity label is `Compacting` while a compaction runs, `Awaiting permission` while a permission prompt is pending, and `Responding` otherwise. Compaction wins over a pending permission, because it is the rarer and more specific state.',
+      text: 'The verb labels the current kind of work rather than ticking on a timer. It holds still while one phase streams and changes only when the run moves between prose and thinking (in either direction) or a new tool call is appended to the transcript.',
+    },
+    {
+      kind: 'p',
+      text: 'Compaction has its own verb, `Compacting`, drawn the same way but in a randomly rolled season colour — it borrows a season rather than belonging to one, and re-rolls the colour each time a compaction begins. A pending permission is the one state that stays a plain label, `Awaiting permission`. Compaction wins over a pending permission, because it is the rarer and more specific state.',
+    },
+    {
+      kind: 'p',
+      text: 'Once a subagent has been spawned, the view selector sits directly to the right of the verb: the view currently offered, plus the `↑↓ change · Enter open` hint for as long as the arrow keys and Enter belong to the selector rather than to the prompt editor.',
+    },
+    { kind: 'heading', level: 2, text: 'Status bar' },
+    {
+      kind: 'p',
+      text: 'The single row under the prompt is purely descriptive: the session id, the session name, the provider, the model, the reasoning effort, the context length and the percentage used. When no Exa key is saved it ends with `web search off (/web-api-keys)`.',
     },
     { kind: 'heading', level: 2, text: 'Known quirks' },
     {
