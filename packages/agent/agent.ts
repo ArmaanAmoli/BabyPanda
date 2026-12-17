@@ -76,6 +76,20 @@ const cwd = process.cwd();
 export interface PermissionAwareAgent {
   setPermission(toolCallId: string, granted: boolean): void;
   setAllowAlwaysTrue(): void;
+  setBypassPermissions(enabled: boolean): void;
+}
+
+/**
+ * The handles the agent keeps for a background shell process: enough to stop
+ * it and to write a command to it, plus where its output goes.
+ */
+export interface BackgroundShellProcess {
+  /** Where the command's stdout and stderr are written. */
+  logFilePath: string;
+  /** Stops the process (and the process group it leads). */
+  kill: () => boolean;
+  /** Writes to the running command's stdin. */
+  write: (data: string) => boolean;
 }
 const WEB_TOOLS_UNAVAILABLE_INSTRUCTION =
   'Web search and web page fetching are unavailable: no Exa API key has been ' +
@@ -133,6 +147,18 @@ export class BabyPandaAgent extends EventEmitter {
   private permissionWaiters = new Map<string, (granted: boolean) => void>(); // tool call id - permissionGranted
   private readonly activeSubAgents = new Set<PermissionAwareAgent>();
   private alwaysAllowBash = false; // when close session we reset this variable thats why not stored in db
+  /**
+   * Handles of the background shell processes this agent started, keyed by
+   * the process id handed to the model.
+   *
+   * The map is the only place that can reach such a process: the model never
+   * receives the handles themselves, only the id, and the `kill_shell` and
+   * `shell` tools look them up here.
+   */
+  private readonly backgroundShellProcesses = new Map<string, BackgroundShellProcess>();
+  // Session-scoped and in-memory only, never persisted. Unlike alwaysAllowBash,
+  // this one is reversible via setBypassPermissions.
+  private bypassPermissions = false;
 
   instructions: string;
   model: string;
@@ -362,6 +388,41 @@ export class BabyPandaAgent extends EventEmitter {
   ): Promise<McpToolCallResult> {
     return this.mcp.callTool(server, tool, args);
   }
+
+  /** Registers the handles of a background shell process. */
+  registerBackgroundShellProcess(processId: string, process: BackgroundShellProcess): void {
+    this.backgroundShellProcesses.set(processId, process);
+  }
+
+  /** Drops a background shell process that exited on its own. */
+  unregisterBackgroundShellProcess(processId: string): void {
+    this.backgroundShellProcesses.delete(processId);
+  }
+
+  /**
+   * The handles of a background shell process, or undefined when the id is
+   * unknown — the process was never started by this agent, or it exited and
+   * was dropped from the registry.
+   */
+  getBackgroundShellProcess(processId: string): BackgroundShellProcess | undefined {
+    return this.backgroundShellProcesses.get(processId);
+  }
+
+  /**
+   * Stops a background shell process by the id the model was given.
+   *
+   * `found` is false when the id is unknown — the process was never started
+   * by this agent, or it exited and was dropped from the registry. `killed` is
+   * false when the process was known but had already exited.
+   */
+  killBackgroundShellProcess(processId: string): { found: boolean; killed: boolean } {
+    const process = this.backgroundShellProcesses.get(processId);
+    if (process === undefined) return { found: false, killed: false };
+    const killed = process.kill();
+    this.backgroundShellProcesses.delete(processId);
+    return { found: true, killed };
+  }
+
   private async getNoMessages() {
     const session = await getSession(this.sessionId);
     if (!session[0] || session[0].messagesCount == null) {
@@ -549,6 +610,9 @@ export class BabyPandaAgent extends EventEmitter {
   /** Registers a running subagent so permission decisions reach it too. */
   registerActiveSubAgent(subAgent: PermissionAwareAgent) {
     this.activeSubAgents.add(subAgent);
+    // Replay the current bypass state so a subagent registered while bypass
+    // is on starts with it on, before it does any work.
+    subAgent.setBypassPermissions(this.bypassPermissions);
   }
 
   /** Removes a subagent once its run is finished. */
@@ -594,11 +658,12 @@ export class BabyPandaAgent extends EventEmitter {
 
   /**
    * Permission channel for the executor: emits the request and waits for the
-   * user's decision (unless always-allow is on). Kept on the agent so the CLI
-   * keeps calling `setPermission` / `setAllowAlwaysTrue` unchanged.
+   * user's decision (unless always-allow or bypass mode is on). Kept on the
+   * agent so the CLI keeps calling `setPermission` / `setAllowAlwaysTrue`
+   * unchanged.
    */
   private async requestToolPermission(permission: UserPermission): Promise<boolean> {
-    if (this.alwaysAllowBash === true) {
+    if (this.alwaysAllowBash === true || this.bypassPermissions === true) {
       return true;
     }
     this.emit(ContentType.permission, permission);
@@ -1199,6 +1264,7 @@ export class BabyPandaAgent extends EventEmitter {
       reasoningEfforts: Models[this.provider].models[this.model]?.reasoningEfforts ?? [
         ReasoningEffort.none,
       ],
+      bypassPermissions: this.bypassPermissions,
     };
   }
 
@@ -1210,6 +1276,26 @@ export class BabyPandaAgent extends EventEmitter {
     this.permissionWaiters.clear();
     for (const subAgent of this.activeSubAgents) {
       subAgent.setAllowAlwaysTrue();
+    }
+  }
+
+  /**
+   * Reversible counterpart to `setAllowAlwaysTrue`: while on, shell
+   * permission requests resolve as granted without prompting. Enabling
+   * resolves every pending waiter as granted (like Always Allow) and
+   * propagates to the active subagents; disabling leaves any pending
+   * waiters alone and simply restores prompting for new requests.
+   */
+  setBypassPermissions(enabled: boolean) {
+    this.bypassPermissions = enabled;
+    if (enabled) {
+      for (const resolve of this.permissionWaiters.values()) {
+        resolve(true);
+      }
+      this.permissionWaiters.clear();
+    }
+    for (const subAgent of this.activeSubAgents) {
+      subAgent.setBypassPermissions(enabled);
     }
   }
 }

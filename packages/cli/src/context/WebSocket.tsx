@@ -93,6 +93,7 @@ export function SocketProvider({children}: ReactChildPropInterface) {
 								reasoningEfforts: z.array(z.enum(ReasoningEffort)).optional(),
 								contextWindow: z.number().optional(),
 								contextWindowUsed: z.number().optional(),
+								bypassPermissions: z.boolean().optional(),
 							});
 							const chunk = SettingSchema.parse(payload);
 							if (
@@ -121,6 +122,18 @@ export function SocketProvider({children}: ReactChildPropInterface) {
 								if (chunk.contextWindowUsed !== undefined)
 									state.contextWindowUsed = chunk.contextWindowUsed;
 								setting.model.setModelState(state);
+							}
+							if (chunk.bypassPermissions !== undefined) {
+								setting.bypass.setBypassPermissions(chunk.bypassPermissions);
+								if (chunk.bypassPermissions) {
+									// Enabling resolves every pending permission waiter on
+									// the server, so any prompt still on screen is stale.
+									// Return the previous array when already empty so a
+									// redundant true payload does not force a re-render.
+									permissions?.setPendingPermissionMessages(prev =>
+										prev.length === 0 ? prev : [],
+									);
+								}
 							}
 							if (chunk.end === true) {
 								failRunningToolCalls(messageContext);

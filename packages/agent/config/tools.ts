@@ -140,9 +140,52 @@ export const baseTools: ModelTool[] = [
         type: 'object',
         properties: {
           command: { type: 'string', minLength: 1 },
-          timeout: { type: 'integer', minimum: 1, maximum: 600000, default: 120000 },
+          timeout: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 600000,
+            // No `default` here on purpose. The provider copies a JSON Schema
+            // default into the arguments of every call, and a timeout that
+            // reaches a background command stops it after two minutes — the
+            // opposite of what a background command is for. The default
+            // belongs to the schema the executor validates against.
+            description:
+              'Maximum time a foreground command may run, in milliseconds. Leave it out for the default of 120 seconds. A background command (isAsync: true) runs until it finishes or is stopped with kill_shell; this timeout does not apply to it.',
+          },
+          isAsync: {
+            type: 'boolean',
+            default: false,
+            description:
+              'Run the command in the background. When true the call returns immediately with a process id and the path of the log file the output is written to: read that file for the output, and pass the process id to kill_shell to stop the command. When false the call waits for the command to finish and returns its output.',
+          },
+          processId: {
+            type: 'string',
+            minLength: 1,
+            description:
+              'The process id of a background shell that is already running, exactly as an earlier shell call returned it. Leave this out to start a new command. Set it to write the command to that running process instead of starting a new one; isAsync is ignored then.',
+          },
         },
         required: ['command'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'kill_shell',
+      description:
+        'Kill a background shell process started with isAsync=true. Pass the process id exactly as the shell call returned it.',
+      parameters: {
+        type: 'object',
+        properties: {
+          processId: {
+            type: 'string',
+            minLength: 1,
+            description: 'The process id returned by the asynchronous shell call.',
+          },
+        },
+        required: ['processId'],
         additionalProperties: false,
       },
     },

@@ -185,16 +185,17 @@ Shown when the agent asks to run a tool.
 
 Typed into the prompt box and submitted with `Enter`.
 
-| Command                | Effect                                    |
-| ---------------------- | ----------------------------------------- |
-| `/provider`            | Switch provider                           |
-| `/model`               | Switch model                              |
-| `/efforts`             | Set reasoning effort                      |
-| `/api-key`             | Change the saved Nvidia or Exa API key    |
-| `/web-api-keys`        | Add or change the Exa key for web search  |
-| `/rename-session`      | Rename this session                       |
-| `/mcp`                 | Manage external MCP servers (see below)   |
-| `/<skill-name> <args>` | Activate a skill, with optional arguments |
+| Command                | Effect                                     |
+| ---------------------- | ------------------------------------------ |
+| `/provider`            | Switch provider                            |
+| `/model`               | Switch model                               |
+| `/efforts`             | Set reasoning effort                       |
+| `/api-key`             | Change the saved Nvidia or Exa API key     |
+| `/web-api-keys`        | Add or change the Exa key for web search   |
+| `/rename-session`      | Rename this session                        |
+| `/mcp`                 | Manage external MCP servers (see below)    |
+| `/bypass`              | Toggle shell permission bypass (see below) |
+| `/<skill-name> <args>` | Activate a skill, with optional arguments  |
 
 ### `/mcp`
 
@@ -212,6 +213,28 @@ a bare `/mcp` (or `/mcp list`) opens the menu.
 | `c`       | Connect or disconnect the selected server    |
 | `x`       | Remove the selected server from its config   |
 | `Esc`     | Back from the details, or close the menu     |
+
+### `/bypass`
+
+Toggles shell permission bypass: enter it to enable, enter it again to
+disable.
+
+While it is on, shell commands run without a permission prompt, for the main
+agent and for every subagent, including ones spawned after it was enabled.
+Turning it off restores the normal prompts.
+
+A red `BYPASS MODE ON` badge stays in the top-right corner while it is on,
+and disappears when it is off.
+
+It stays on for the current session until you turn it off. It is held in
+memory only and is not persisted across an agent/server restart;
+reconnecting to the same live agent resynchronizes it.
+
+`Always Allow` from a permission prompt is a separate grant and is not
+revoked by turning `/bypass` off.
+
+Bypass only skips the shell permission prompts; it does not make any
+command safer.
 
 ## Known quirks
 

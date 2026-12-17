@@ -34,9 +34,6 @@ function props(overrides: Partial<StatusBarProps> = {}): StatusBarProps {
 		reasoningEffort: 'high',
 		contextWindow: 128_000,
 		contextWindowUsed: 3_840,
-		responding: false,
-		spinnerFrame: 0,
-		statusLabel: 'thinking',
 		webSearchOff: false,
 		...overrides,
 	};
@@ -98,12 +95,12 @@ describe('status bar', () => {
 		expect(row.indexOf('% used')).toBeLessThan(row.indexOf('web search off'));
 	});
 
-	test('responding puts the spinner and activity label first', async () => {
-		const row = await renderRow(WIDE, {
-			responding: true,
-			statusLabel: 'compacting',
-		});
-		expect(row).toContain('compacting ·');
-		expect(row.indexOf('compacting')).toBeLessThan(row.indexOf('Session'));
+	test('the row leads with the session, never an activity indicator', async () => {
+		// The spinner and activity label moved to the responding status row
+		// above the prompt box; this row is purely descriptive now.
+		const row = await renderRow(WIDE);
+		expect(row.trimStart().startsWith('Session')).toBe(true);
+		expect(row).not.toContain('Responding');
+		expect(row).not.toContain('Compacting');
 	});
 });

@@ -1,6 +1,7 @@
 import { describe, expect, mock, test, beforeEach } from 'bun:test';
 import { Readable } from 'node:stream';
 import { existsSync, mkdtempSync, mkdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -9,6 +10,7 @@ import {
   WsEventTypes,
   type MessagesArray,
   type SubAgentEvent,
+  type UserPermission,
 } from '@baby-panda/types';
 import { ProvidersEnum } from './config/models';
 import { McpConnectionManager } from './mcp/connectionManager';
@@ -1581,5 +1583,553 @@ describe('MCP connections', () => {
       process.chdir(previousCwd);
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('background shell', () => {
+  function sse(payloads: Record<string, unknown>[]): string {
+    return (
+      payloads.map((payload) => `data: ${JSON.stringify(payload)}\n\n`).join('') +
+      'data: [DONE]\n\n'
+    );
+  }
+
+  function toolCallReply(id: string, name: string, args: object): string {
+    return sse([
+      {
+        choices: [
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id,
+                  type: 'function',
+                  function: { name, arguments: JSON.stringify(args) },
+                },
+              ],
+            },
+            finish_reason: null,
+          },
+        ],
+      },
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ]);
+  }
+
+  /** Waits until the log file holds the expected text. */
+  async function waitForLog(logFilePath: string, expected: string): Promise<string> {
+    const deadline = Date.now() + 10_000;
+    let log = '';
+    while (Date.now() < deadline) {
+      log = await readFile(logFilePath, 'utf8');
+      if (log.includes(expected)) return log;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(`the log file never held "${expected}": ${log}`);
+  }
+
+  /** Waits until the process is really gone. */
+  async function waitForProcessToExit(pid: number, timeoutMs = 10_000): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        // ESRCH: the process is gone.
+        return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return false;
+  }
+
+  test('an async shell hands out a process id that kill_shell uses to stop it', async () => {
+    persistedMessages.length = 0;
+    let shellResult: { processId: string; pid: number; logFilePath: string } | undefined;
+
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as {
+          messages?: { role?: string; content?: unknown }[];
+        };
+        const toolMessages = (body.messages ?? []).filter((message) => message.role === 'tool');
+
+        if (toolMessages.length === 0) {
+          return new Response(
+            toolCallReply('call-async-shell', 'shell', {
+              command: 'echo started; sleep 30',
+              isAsync: true,
+            }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
+
+        if (toolMessages.length === 1) {
+          // The tool message carries the raw tool result.
+          shellResult = JSON.parse(String(toolMessages[0]!.content)) as {
+            processId: string;
+            pid: number;
+            logFilePath: string;
+          };
+          return new Response(
+            toolCallReply('call-kill-shell', 'kill_shell', { processId: shellResult.processId }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
+
+        return new Response(
+          sse([{ choices: [{ delta: { content: 'stopped' }, finish_reason: 'stop' }] }]),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-async-shell',
+      );
+      // The shell command needs the user's permission. The decision arrives on
+      // a later tick, the way it does over the websocket.
+      agent.on(ContentType.permission, (permission: UserPermission) => {
+        setTimeout(() => {
+          void agent.setPermission(permission.toolCallId, true);
+        }, 0);
+      });
+
+      await agent.message({ role: Role.user, content: 'run it in the background' });
+
+      // The shell result carries the process id and the log file, and no
+      // output: a background command reports through the log.
+      expect(shellResult).toBeDefined();
+      expect(shellResult!.processId).toBeString();
+      expect(shellResult!.pid).toBeGreaterThan(0);
+      expect(shellResult!.logFilePath).toContain(shellResult!.processId);
+      expect(await waitForLog(shellResult!.logFilePath, 'started')).toContain('started');
+
+      // kill_shell stopped the very process the shell call handed out.
+      const killRecord = persistedMessages.find(
+        (message) => message.role === Role.tool && message.content.includes('call-kill-shell'),
+      );
+      expect(killRecord).toBeDefined();
+      const killResult = JSON.parse(killRecord!.content) as { content: string; success: boolean };
+      expect(killResult.success).toBe(true);
+      expect(killResult.content).toContain('Killed background shell process');
+
+      // The command is really gone, not just reported as killed.
+      expect(await waitForProcessToExit(shellResult!.pid)).toBe(true);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('kill_shell reports an unknown process id as a tool error', async () => {
+    persistedMessages.length = 0;
+
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as { messages?: { role?: string }[] };
+        const firstRequest = !(body.messages ?? []).some((message) => message.role === 'tool');
+        const response = firstRequest
+          ? toolCallReply('call-kill-unknown', 'kill_shell', { processId: 'not-a-real-process' })
+          : sse([{ choices: [{ delta: { content: 'nothing to kill' }, finish_reason: 'stop' }] }]);
+        return new Response(response, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-kill-unknown',
+      );
+      await agent.message({ role: Role.user, content: 'kill it' });
+
+      const record = persistedMessages.find(
+        (message) => message.role === Role.tool && message.content.includes('call-kill-unknown'),
+      );
+      expect(record).toBeDefined();
+      const result = JSON.parse(record!.content) as { content: string; success: boolean };
+      expect(result.success).toBe(false);
+      expect(result.content).toContain('No background shell process');
+      expect(result.content).toContain('not-a-real-process');
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a shell call with a process id writes to the running command', async () => {
+    persistedMessages.length = 0;
+    let shellResult: { processId: string; pid: number; logFilePath: string } | undefined;
+
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as {
+          messages?: { role?: string; content?: unknown }[];
+        };
+        const toolMessages = (body.messages ?? []).filter((message) => message.role === 'tool');
+
+        if (toolMessages.length === 0) {
+          return new Response(
+            toolCallReply('call-async-cat', 'shell', { command: 'cat', isAsync: true }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
+
+        if (toolMessages.length === 1) {
+          shellResult = JSON.parse(String(toolMessages[0]!.content)) as {
+            processId: string;
+            pid: number;
+            logFilePath: string;
+          };
+          return new Response(
+            toolCallReply('call-write-shell', 'shell', {
+              command: 'hello from the model',
+              processId: shellResult.processId,
+            }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
+
+        return new Response(
+          sse([{ choices: [{ delta: { content: 'sent' }, finish_reason: 'stop' }] }]),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-write-shell',
+      );
+      agent.on(ContentType.permission, (permission: UserPermission) => {
+        setTimeout(() => {
+          void agent.setPermission(permission.toolCallId, true);
+        }, 0);
+      });
+
+      await agent.message({ role: Role.user, content: 'talk to the background process' });
+
+      expect(shellResult).toBeDefined();
+
+      // The command reached the running process: `cat` writes it back out, so
+      // it shows up in the log file of the background command.
+      const log = await waitForLog(shellResult!.logFilePath, 'hello from the model');
+      expect(log).toContain('hello from the model');
+
+      // The write is reported as such, with the log file to read.
+      const record = persistedMessages.find(
+        (message) => message.role === Role.tool && message.content.includes('call-write-shell'),
+      );
+      expect(record).toBeDefined();
+      const result = JSON.parse(record!.content) as { content: string; success: boolean };
+      expect(result.success).toBe(true);
+      const written = JSON.parse(result.content) as {
+        processId: string;
+        logFilePath: string;
+        wrote: string;
+      };
+      expect(written.processId).toBe(shellResult!.processId);
+      expect(written.logFilePath).toBe(shellResult!.logFilePath);
+      // The command is written as a whole line.
+      expect(written.wrote).toBe('hello from the model\n');
+
+      // The process is still running: the write did not stop it.
+      expect(() => process.kill(shellResult!.pid, 0)).not.toThrow();
+      agent.killBackgroundShellProcess(shellResult!.processId);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('bypass mode runs a background command and writes to it without asking', async () => {
+    persistedMessages.length = 0;
+    const permissions: UserPermission[] = [];
+    let shellResult: { processId: string; pid: number; logFilePath: string } | undefined;
+
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as {
+          messages?: { role?: string; content?: unknown }[];
+        };
+        const toolMessages = (body.messages ?? []).filter((message) => message.role === 'tool');
+
+        if (toolMessages.length === 0) {
+          return new Response(
+            toolCallReply('call-async-bypass', 'shell', { command: 'cat', isAsync: true }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
+
+        if (toolMessages.length === 1) {
+          shellResult = JSON.parse(String(toolMessages[0]!.content)) as {
+            processId: string;
+            pid: number;
+            logFilePath: string;
+          };
+          return new Response(
+            toolCallReply('call-write-bypass', 'shell', {
+              command: 'hello in bypass mode',
+              processId: shellResult.processId,
+            }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
+
+        return new Response(
+          sse([{ choices: [{ delta: { content: 'sent' }, finish_reason: 'stop' }] }]),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-bypass-background',
+      );
+      // Bypass mode: shell commands run without asking. A permission event
+      // would still be granted below, so a regression shows up as a failed
+      // assertion instead of as a hanging test.
+      agent.setBypassPermissions(true);
+      agent.on(ContentType.permission, (permission: UserPermission) => {
+        permissions.push(permission);
+        setTimeout(() => {
+          void agent.setPermission(permission.toolCallId, true);
+        }, 0);
+      });
+
+      await agent.message({ role: Role.user, content: 'run it and talk to it' });
+
+      expect(shellResult).toBeDefined();
+      // Neither the background command nor the write to it asked: bypass
+      // mode grants a shell command as it comes.
+      expect(permissions).toHaveLength(0);
+
+      // The command really started, and the write really reached it: `cat`
+      // writes back what it receives, so it shows up in the log file.
+      const log = await waitForLog(shellResult!.logFilePath, 'hello in bypass mode');
+      expect(log).toContain('hello in bypass mode');
+
+      agent.killBackgroundShellProcess(shellResult!.processId);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a shell call with an unknown process id is refused', async () => {
+    persistedMessages.length = 0;
+    const permissions: UserPermission[] = [];
+
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as { messages?: { role?: string }[] };
+        const firstRequest = !(body.messages ?? []).some((message) => message.role === 'tool');
+        const response = firstRequest
+          ? toolCallReply('call-write-unknown', 'shell', {
+              command: 'ls',
+              processId: 'not-a-real-process',
+            })
+          : sse([{ choices: [{ delta: { content: 'nothing happened' }, finish_reason: 'stop' }] }]);
+        return new Response(response, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-write-unknown',
+      );
+      agent.on(ContentType.permission, (permission: UserPermission) => {
+        permissions.push(permission);
+      });
+
+      await agent.message({ role: Role.user, content: 'talk to it' });
+
+      const record = persistedMessages.find(
+        (message) => message.role === Role.tool && message.content.includes('call-write-unknown'),
+      );
+      expect(record).toBeDefined();
+      const result = JSON.parse(record!.content) as { content: string; success: boolean };
+      expect(result.success).toBe(false);
+      expect(result.content).toContain('No background shell process');
+      expect(result.content).toContain('not-a-real-process');
+      // The error says how to start a command, so a model that filled the
+      // process id in with a made-up value recovers in one step.
+      expect(result.content).toContain('Leave the process id out to start a new command');
+      // There is nothing to approve: the process does not exist.
+      expect(permissions).toHaveLength(0);
+    } finally {
+      server.stop();
+    }
+  });
+});
+
+describe('shell permission bypass', () => {
+  type RequestToolPermission = (permission: UserPermission) => Promise<boolean>;
+  const requestToolPermission = (agent: InstanceType<typeof BabyPandaAgent>): RequestToolPermission =>
+    (
+      agent as unknown as { requestToolPermission: RequestToolPermission }
+    ).requestToolPermission.bind(agent);
+
+  const permissionRequest = (toolCallId: string): UserPermission => ({
+    toolCallId,
+    permission: false,
+    content: 'echo hi',
+  });
+
+  const waiterCount = (agent: InstanceType<typeof BabyPandaAgent>) =>
+    (agent as unknown as { permissionWaiters: Map<string, unknown> }).permissionWaiters.size;
+
+  const createSubAgentDouble = () => ({
+    setPermission: mock(() => {}),
+    setAllowAlwaysTrue: mock(() => {}),
+    setBypassPermissions: mock(() => {}),
+  });
+
+  const newAgent = (sessionId: string): InstanceType<typeof BabyPandaAgent> =>
+    new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      sessionId,
+    );
+
+  test('prompts by default: emits a permission event and waits', async () => {
+    const agent = newAgent('test-session-bypass-default');
+    const emitted: UserPermission[] = [];
+    agent.on(ContentType.permission, (permission: UserPermission) => emitted.push(permission));
+
+    const promise = requestToolPermission(agent)(permissionRequest('call-default'));
+
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]?.toolCallId).toBe('call-default');
+    expect(waiterCount(agent)).toBe(1);
+
+    agent.setPermission('call-default', true);
+    await expect(promise).resolves.toBe(true);
+    expect(waiterCount(agent)).toBe(0);
+  });
+
+  test('bypass on resolves immediately without emitting a permission event', async () => {
+    const agent = newAgent('test-session-bypass-on');
+    agent.setBypassPermissions(true);
+    let emitted = false;
+    agent.on(ContentType.permission, () => {
+      emitted = true;
+    });
+
+    await expect(requestToolPermission(agent)(permissionRequest('call-bypass'))).resolves.toBe(
+      true,
+    );
+    expect(emitted).toBe(false);
+    expect(waiterCount(agent)).toBe(0);
+  });
+
+  test('enabling bypass resolves an already-pending waiter as granted', async () => {
+    const agent = newAgent('test-session-bypass-enable');
+    const promise = requestToolPermission(agent)(permissionRequest('call-pending'));
+    expect(waiterCount(agent)).toBe(1);
+
+    agent.setBypassPermissions(true);
+
+    await expect(promise).resolves.toBe(true);
+    expect(waiterCount(agent)).toBe(0);
+  });
+
+  test('disabling bypass restores prompting and leaves pending waiters alone', async () => {
+    const agent = newAgent('test-session-bypass-off');
+    agent.setBypassPermissions(true);
+    agent.setBypassPermissions(false);
+
+    let emitted: UserPermission | undefined;
+    agent.on(ContentType.permission, (permission: UserPermission) => {
+      emitted = permission;
+    });
+    const promise = requestToolPermission(agent)(permissionRequest('call-off'));
+
+    expect(emitted?.toolCallId).toBe('call-off');
+    // Toggling off must not resolve a pending waiter on its own.
+    agent.setBypassPermissions(false);
+    const settled = await Promise.race([
+      promise.then(() => 'resolved' as const),
+      Promise.resolve('pending' as const),
+    ]);
+    expect(settled).toBe('pending');
+
+    agent.setPermission('call-off', false);
+    await expect(promise).resolves.toBe(false);
+  });
+
+  test('propagating enable then disable reaches every active subagent', () => {
+    const agent = newAgent('test-session-bypass-propagation');
+    const subAgent = createSubAgentDouble();
+    agent.registerActiveSubAgent(subAgent);
+    // Registering while off replays the current (false) state.
+    expect(subAgent.setBypassPermissions).toHaveBeenLastCalledWith(false);
+
+    agent.setBypassPermissions(true);
+    expect(subAgent.setBypassPermissions).toHaveBeenLastCalledWith(true);
+
+    agent.setBypassPermissions(false);
+    expect(subAgent.setBypassPermissions).toHaveBeenLastCalledWith(false);
+  });
+
+  test('a subagent registered after bypass was enabled immediately inherits it', () => {
+    const agent = newAgent('test-session-bypass-late-register');
+    agent.setBypassPermissions(true);
+
+    const subAgent = createSubAgentDouble();
+    agent.registerActiveSubAgent(subAgent);
+
+    expect(subAgent.setBypassPermissions).toHaveBeenCalledTimes(1);
+    expect(subAgent.setBypassPermissions).toHaveBeenCalledWith(true);
+  });
+
+  test('a subagent registered while bypass is off inherits false', () => {
+    const agent = newAgent('test-session-bypass-register-off');
+    const subAgent = createSubAgentDouble();
+    agent.registerActiveSubAgent(subAgent);
+    expect(subAgent.setBypassPermissions).toHaveBeenCalledWith(false);
+  });
+
+  test('getModelState reflects the bypass toggle', () => {
+    const agent = newAgent('test-session-bypass-model-state');
+    expect(agent.getModelState().bypassPermissions).toBe(false);
+
+    agent.setBypassPermissions(true);
+    expect(agent.getModelState().bypassPermissions).toBe(true);
+
+    agent.setBypassPermissions(false);
+    expect(agent.getModelState().bypassPermissions).toBe(false);
+  });
+
+  test('always allow still suppresses prompts and stays separate from bypass', async () => {
+    const agent = newAgent('test-session-always-allow');
+    let emitted = false;
+    agent.on(ContentType.permission, () => {
+      emitted = true;
+    });
+
+    // Toggling bypass off must not weaken a previous Always Allow.
+    agent.setBypassPermissions(true);
+    agent.setBypassPermissions(false);
+    agent.setAllowAlwaysTrue();
+
+    await expect(requestToolPermission(agent)(permissionRequest('call-always'))).resolves.toBe(
+      true,
+    );
+    expect(emitted).toBe(false);
+    expect(agent.getModelState().bypassPermissions).toBe(false);
   });
 });
