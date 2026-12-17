@@ -1850,6 +1850,82 @@ describe('background shell', () => {
     }
   });
 
+  test('bypass mode runs a background command and writes to it without asking', async () => {
+    persistedMessages.length = 0;
+    const permissions: UserPermission[] = [];
+    let shellResult: { processId: string; pid: number; logFilePath: string } | undefined;
+
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        const body = (await request.json()) as {
+          messages?: { role?: string; content?: unknown }[];
+        };
+        const toolMessages = (body.messages ?? []).filter((message) => message.role === 'tool');
+
+        if (toolMessages.length === 0) {
+          return new Response(
+            toolCallReply('call-async-bypass', 'shell', { command: 'cat', isAsync: true }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
+
+        if (toolMessages.length === 1) {
+          shellResult = JSON.parse(String(toolMessages[0]!.content)) as {
+            processId: string;
+            pid: number;
+            logFilePath: string;
+          };
+          return new Response(
+            toolCallReply('call-write-bypass', 'shell', {
+              command: 'hello in bypass mode',
+              processId: shellResult.processId,
+            }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
+
+        return new Response(
+          sse([{ choices: [{ delta: { content: 'sent' }, finish_reason: 'stop' }] }]),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+    });
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-bypass-background',
+      );
+      // Bypass mode: shell commands run without asking. A permission event
+      // would still be granted below, so a regression shows up as a failed
+      // assertion instead of as a hanging test.
+      agent.setBypassPermissions(true);
+      agent.on(ContentType.permission, (permission: UserPermission) => {
+        permissions.push(permission);
+        setTimeout(() => {
+          void agent.setPermission(permission.toolCallId, true);
+        }, 0);
+      });
+
+      await agent.message({ role: Role.user, content: 'run it and talk to it' });
+
+      expect(shellResult).toBeDefined();
+      // Neither the background command nor the write to it asked: bypass
+      // mode grants a shell command as it comes.
+      expect(permissions).toHaveLength(0);
+
+      // The command really started, and the write really reached it: `cat`
+      // writes back what it receives, so it shows up in the log file.
+      const log = await waitForLog(shellResult!.logFilePath, 'hello in bypass mode');
+      expect(log).toContain('hello in bypass mode');
+
+      agent.killBackgroundShellProcess(shellResult!.processId);
+    } finally {
+      server.stop();
+    }
+  });
+
   test('a shell call with an unknown process id is refused', async () => {
     persistedMessages.length = 0;
     const permissions: UserPermission[] = [];
