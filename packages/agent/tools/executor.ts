@@ -571,9 +571,14 @@ export class ToolExecutor {
     });
 
     if (isBackgroundTask(rawResult)) {
-      // The kill function stays with the agent: the model only gets the id
-      // and can ask for the process to be stopped through `kill_shell`.
-      this.parent.registerBackgroundShellProcess(rawResult.id, rawResult.kill);
+      // The handles stay with the agent: the model only gets the id and
+      // reaches the process through `kill_shell` and through a shell call
+      // that names the id.
+      this.parent.registerBackgroundShellProcess(rawResult.id, {
+        logFilePath: rawResult.logFilePath,
+        kill: rawResult.kill,
+        write: rawResult.write,
+      });
       if (rawResult.exited) {
         // The command finished before it could be registered.
         this.parent.unregisterBackgroundShellProcess(rawResult.id);

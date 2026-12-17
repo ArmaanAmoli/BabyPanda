@@ -77,6 +77,19 @@ export interface PermissionAwareAgent {
   setPermission(toolCallId: string, granted: boolean): void;
   setAllowAlwaysTrue(): void;
 }
+
+/**
+ * The handles the agent keeps for a background shell process: enough to stop
+ * it and to write a command to it, plus where its output goes.
+ */
+export interface BackgroundShellProcess {
+  /** Where the command's stdout and stderr are written. */
+  logFilePath: string;
+  /** Stops the process (and the process group it leads). */
+  kill: () => boolean;
+  /** Writes to the running command's stdin. */
+  write: (data: string) => boolean;
+}
 const CONTENT_SAFETY_REJECTION = 'input rejected by content safety screening';
 const CONTENT_SAFETY_RECOVERY_INSTRUCTION =
   'The previous message was rejected by NVIDIA content safety screening and has been ' +
@@ -137,14 +150,14 @@ export class BabyPandaAgent extends EventEmitter {
   private readonly activeSubAgents = new Set<PermissionAwareAgent>();
   private alwaysAllowBash = false; // when close session we reset this variable thats why not stored in db
   /**
-   * Kill functions of the background shell processes this agent started,
-   * keyed by the process id handed to the model.
+   * Handles of the background shell processes this agent started, keyed by
+   * the process id handed to the model.
    *
-   * The map is the only place that can stop such a process: the model never
-   * receives the function itself, only the id, and the `kill_shell` tool
-   * looks the function up here.
+   * The map is the only place that can reach such a process: the model never
+   * receives the handles themselves, only the id, and the `kill_shell` and
+   * `shell` tools look them up here.
    */
-  private readonly backgroundShellProcesses = new Map<string, () => boolean>();
+  private readonly backgroundShellProcesses = new Map<string, BackgroundShellProcess>();
 
   instructions: string;
   model: string;
@@ -375,9 +388,9 @@ export class BabyPandaAgent extends EventEmitter {
     return this.mcp.callTool(server, tool, args);
   }
 
-  /** Registers the kill function of a background shell process. */
-  registerBackgroundShellProcess(processId: string, kill: () => boolean): void {
-    this.backgroundShellProcesses.set(processId, kill);
+  /** Registers the handles of a background shell process. */
+  registerBackgroundShellProcess(processId: string, process: BackgroundShellProcess): void {
+    this.backgroundShellProcesses.set(processId, process);
   }
 
   /** Drops a background shell process that exited on its own. */
@@ -393,9 +406,9 @@ export class BabyPandaAgent extends EventEmitter {
    * false when the process was known but had already exited.
    */
   killBackgroundShellProcess(processId: string): { found: boolean; killed: boolean } {
-    const kill = this.backgroundShellProcesses.get(processId);
-    if (kill === undefined) return { found: false, killed: false };
-    const killed = kill();
+    const process = this.backgroundShellProcesses.get(processId);
+    if (process === undefined) return { found: false, killed: false };
+    const killed = process.kill();
     this.backgroundShellProcesses.delete(processId);
     return { found: true, killed };
   }

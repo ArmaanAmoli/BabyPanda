@@ -120,4 +120,25 @@ describe('background shell', () => {
     }
     expect(exited).toEqual([result.id]);
   });
+
+  test('write sends a command to the running process', async () => {
+    // `cat` reads its stdin and writes it back out, so the log shows what
+    // was sent to it.
+    const task = await runInBackground('cat');
+
+    expect(task.write('hello\n')).toBe(true);
+    const log = await waitForLog(task, 'hello');
+    expect(log).toContain('hello');
+
+    task.kill();
+  });
+
+  test('write reports a process that is gone', async () => {
+    const task = await runInBackground('echo done');
+    await waitForExit(task);
+
+    // The command is over, so its stdin is closed: there is nothing left to
+    // write to.
+    expect(task.write('hello\n')).toBe(false);
+  });
 });

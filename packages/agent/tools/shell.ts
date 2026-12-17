@@ -30,6 +30,11 @@ export interface BackgroundTask {
   readonly exited: boolean;
   /** Stops the command. */
   kill: () => boolean;
+  /**
+   * Writes to the running command's stdin. False when the command is gone
+   * and its stdin is closed.
+   */
+  write: (data: string) => boolean;
 }
 
 export interface ShellArgs {
@@ -116,10 +121,8 @@ export async function shell({
     // /dev/tty to prompt (sudo, pagers, editors), so it can neither take
     // over the TUI's terminal nor swallow its input — an interactive command
     // fails fast with its error captured instead of hijacking the app.
-    // stdin is /dev/null for the same reason: a child that reads stdin gets
-    // EOF immediately rather than hanging on a pipe nobody writes to.
     detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
   childProcess.stdout.setEncoding('utf8');
   childProcess.stderr.setEncoding('utf8');
@@ -128,6 +131,10 @@ export async function shell({
     let stdout = '';
     let stderr = '';
     let error = '';
+
+    // A foreground command gets EOF on stdin right away, so a child that
+    // reads stdin returns instead of hanging on a pipe nobody writes to.
+    childProcess.stdin.end();
 
     return await new Promise((resolve) => {
       childProcess.stdout.on('data', (data) => {
@@ -176,9 +183,32 @@ export async function shell({
   });
 
   childProcess.on('close', () => {
+    // The command is gone: close its stdin so nothing waits on a pipe that
+    // will never be read again.
+    childProcess.stdin.end();
     closeLog();
     onExit?.(id);
   });
+
+  /*
+    The stdin pipe stays open for the whole life of the command, so a
+    command can be written to it later. A broken pipe (the child died) is
+    reported by the write itself, not by an unhandled stream error.
+  */
+  childProcess.stdin.on('error', () => {});
+
+  const write = (data: string): boolean => {
+    const stdin = childProcess.stdin;
+    if (stdin.destroyed || stdin.writableEnded) return false;
+    try {
+      // A full buffer is not a failure: the data is queued and written once
+      // the child catches up.
+      stdin.write(data);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   return {
     id,
@@ -188,5 +218,6 @@ export async function shell({
       return childProcess.exitCode !== null || childProcess.signalCode !== null;
     },
     kill: () => killBackgroundProcess(childProcess),
+    write,
   };
 }
