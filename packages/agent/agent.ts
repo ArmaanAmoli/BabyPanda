@@ -35,6 +35,7 @@ import {
   type RawReplyChunkFromLLM,
 } from '@/packages/agent/utils/extractFromRawLLMRes';
 import { cleanMessages, normalizeToolCalls } from './utils/cleanMessages';
+import { persistPastedImages } from './utils/pastedImages';
 import { compaction } from '@agent/memory/services/compaction';
 import { projectDir, memoryFile, ensureExistanceOfRequiredFolders } from '@agent/memory/constants';
 import { readFromMemory } from '@agent/memory/utils/memory';
@@ -120,6 +121,11 @@ export class BabyPandaAgent extends EventEmitter {
   private readonly toolExecutor: ToolExecutor;
   private cwd = cwd;
   public projectDirectoryName = '';
+  /**
+   * Where pasted images are written. Defaults to the project's directory
+   * under `~/.babypanda`; public so tests can pin it to a temporary folder.
+   */
+  public imageRoot = projectDir;
   protected contextWindow: number = 0;
   public contextWindowUsed: number = 0;
   protected systemInstructions: SystemMessage;
@@ -660,8 +666,17 @@ export class BabyPandaAgent extends EventEmitter {
       ) {
         if (this.userMessageQueue.length >= 1) {
           for (const msg of this.userMessageQueue) {
-            await createMessage(this.sessionId, JSON.stringify(msg) ?? '', Role.user);
-            this.messages.push(msg);
+            // A pasted image is written to disk before it enters the
+            // conversation: a request carries only the images that fit its
+            // budget, and only a file on disk can be fetched back with
+            // view_image when an image does not fit. The write also runs the
+            // image through the same checks a view_image result gets.
+            const { message, errors } = await persistPastedImages(msg, this.imageRoot);
+            for (const error of errors) {
+              this.emit(ContentType.error, `\n[${error}]\n`);
+            }
+            await createMessage(this.sessionId, JSON.stringify(message) ?? '', Role.user);
+            this.messages.push(message);
           }
           this.userMessageQueue.length = 0;
           // this.messageQueue.push(MessageQueueEvents.answerMessageBreakPreventer);

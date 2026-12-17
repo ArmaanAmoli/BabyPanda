@@ -1,6 +1,6 @@
 import { describe, expect, mock, test, beforeEach } from 'bun:test';
 import { Readable } from 'node:stream';
-import { mkdtempSync, mkdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -380,26 +380,39 @@ describe('images and a model that cannot take them', () => {
   });
 
   test('the same image is accepted once a multimodal model is selected', async () => {
+    const imageRoot = mkdtempSync(join(tmpdir(), 'babypanda-agent-images-'));
     const agent = new BabyPandaAgent(
       { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
       'test-session-ingest-ok',
     );
+    // Keep the pasted image out of the real project directory.
+    agent.imageRoot = imageRoot;
     await agent.setModel(MULTIMODAL, ProvidersEnum.Nvidia);
     const client = stubClient(agent);
 
     const errors: string[] = [];
     agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
 
-    await agent.message(IMAGE_MESSAGE);
+    try {
+      await agent.message(IMAGE_MESSAGE);
 
-    expect(errors.join('')).toBe('');
-    expect(client.calls).toBe(1);
-    // The image survives into the request. (Its conversion to an image_url
-    // part is the client's job and is covered in client.test.ts.) The array is
-    // the live context, so the assistant reply is appended to it afterwards.
-    const sent = client.sentMessages as { content: unknown }[];
-    const imageMessage = sent.find((message) => Array.isArray(message.content));
-    expect(imageMessage?.content).toEqual([{ type: 'image', image: 'data:image/png;base64,AAA=' }]);
+      expect(errors.join('')).toBe('');
+      expect(client.calls).toBe(1);
+      // The image survives into the request. (Its conversion to an image_url
+      // part is the client's job and is covered in client.test.ts.) The array
+      // is the live context, so the assistant reply is appended to it
+      // afterwards.
+      const sent = client.sentMessages as { content: unknown }[];
+      const imageMessage = sent.find((message) => Array.isArray(message.content));
+      const parts = imageMessage?.content as { type: string; image: string; path?: string }[];
+      expect(parts[0]!.image).toBe('data:image/png;base64,AAA=');
+      // The image was written to disk first, so the model can fetch it back
+      // with view_image when the request cannot carry it.
+      expect(parts[0]!.path).toBeDefined();
+      expect(existsSync(parts[0]!.path!)).toBe(true);
+    } finally {
+      rmSync(imageRoot, { recursive: true, force: true });
+    }
   });
 
   test('the image budget caps the request body without mutating history', async () => {
