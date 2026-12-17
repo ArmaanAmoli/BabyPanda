@@ -96,7 +96,7 @@ export const viewImageTool: ModelTool = {
   function: {
     name: 'view_image',
     description:
-      "View an image file from disk. The image is attached to the conversation for you to see. Path may be absolute or relative to the working directory. Only the most recent images (up to the model's per-request image budget) are sent with a request; older ones are replaced by a placeholder, so call view_image again if you need an older image.",
+      "View an image file from disk. The image is attached to the conversation for you to see. Path may be absolute or relative to the working directory. A request carries only the images that fit the model's per-request budget; the ones that do not fit are not deleted, they are stored on disk and replaced by a placeholder that names the file they live in, so call view_image with that path to see one.",
     parameters: {
       type: 'object',
       properties: {

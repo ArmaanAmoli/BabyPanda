@@ -119,15 +119,14 @@ function buildRequestBody(
     // Every message is first reduced to the fields its role's schema defines
     // (the live loop holds rich tool records — success, before, stats, ... —
     // and some endpoints reject messages with extra keys). Then the request
-    // is capped at the model's per-request image budget -- the oldest images
-    // become a text placeholder so the request never crosses NVIDIA's
-    // per-request image limit (a 422 dressed up as content moderation), and
-    // capped again by the per-request byte budget: the oldest images past the
-    // byte limit become a size placeholder so the request body never crosses
-    // the gateway's size ceiling. The cap runs before the conversion because
-    // the placeholder needs the image's path, which only the internal shape
-    // carries. A text-only model never carries images, so capping it would
-    // only leave placeholders for images that are dropped anyway.
+    // is capped at the model's per-request image budget -- the images that
+    // do not fit become a text placeholder naming the file to re-fetch, so
+    // the request never crosses NVIDIA's per-request image limit (a 422
+    // dressed up as content moderation) or the gateway's size ceiling. The
+    // cap runs before the conversion because the placeholder needs the
+    // image's path, which only the internal shape carries. A text-only model
+    // never carries images, so capping it would only leave placeholders for
+    // images that are dropped anyway.
     messages: toProviderMessages(
       modelDetails.multimodal
         ? capImagesForRequest(apiMessages, modelDetails.maxImages, maxImageBytes)

@@ -9,6 +9,18 @@ const IMAGE = 'data:image/png;base64,AAA=';
 const MODEL = 'minimaxai/minimax-m3.1-flash';
 const MESSAGES: MessagesArray = [{ role: Role.user, content: 'hi' }];
 
+/**
+ * The placeholder an image that has no file behind it is replaced by. These
+ * tests build their images inline, so none of them carries a path.
+ */
+function noFilePlaceholder(reason: string): string {
+  return (
+    `[image not sent with this request: ${reason}. ` +
+    'This image has no stored file (it was pasted before this agent saved ' +
+    'pasted images, or its file could not be written), so it cannot be fetched again.]'
+  );
+}
+
 /** Starts a local mock server; never touches the real NVIDIA API. */
 function startMockServer(handler: (req: Request) => Response | Promise<Response>) {
   const server = Bun.serve({ port: 0, fetch: handler });
@@ -416,8 +428,8 @@ describe('per-request image budget', () => {
         images(8).map((part) => ({ type: 'image_url', image_url: { url: part.image } })),
       );
 
-      // 9 against 8: the oldest image becomes the placeholder, the newest
-      // eight are kept in order.
+      // 9 against 8: they are all in one message, so the message holds back
+      // its newest image and the first eight are kept in order.
       const over = await client.chatCompletion(
         [{ role: Role.user, content: images(9) }],
         MODEL,
@@ -431,16 +443,13 @@ describe('per-request image budget', () => {
         image_url?: { url: string };
         text?: string;
       }[];
-      expect(capped[0]).toEqual({
-        type: 'text',
-        text: '[image omitted: this request already carries the maximum of 8 images. Call view_image again to see it.]',
-      });
-      expect(capped.slice(1)).toEqual(
-        images(8).map((part, index) => ({
-          type: 'image_url',
-          image_url: { url: `data:image/png;base64,img-${index + 1}=` },
-        })),
+      expect(capped.slice(0, 8)).toEqual(
+        images(8).map((part) => ({ type: 'image_url', image_url: { url: part.image } })),
       );
+      expect(capped[8]).toEqual({
+        type: 'text',
+        text: noFilePlaceholder('the message carries more than the maximum of 8 images'),
+      });
     } finally {
       server.stop();
     }
@@ -480,7 +489,7 @@ describe('per-request image budget', () => {
       expect(messages[0]?.content).toEqual([
         {
           type: 'text',
-          text: '[image omitted: this request already carries the maximum of 4 images. Call view_image again to see it.]',
+          text: noFilePlaceholder('the request already carries the maximum of 4 images'),
         },
       ]);
       // ... and the newest four are intact, in order.
@@ -573,7 +582,7 @@ describe('per-request image budget', () => {
       expect(messages[0]?.content).toEqual([
         {
           type: 'text',
-          text: '[image omitted: this request would exceed the image size budget. Call view_image again to see it.]',
+          text: noFilePlaceholder("it would exceed the request's image size budget"),
         },
       ]);
       // ... and the two newest are kept as image_url parts, in history order.

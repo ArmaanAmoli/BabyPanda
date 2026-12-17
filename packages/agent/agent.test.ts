@@ -467,7 +467,10 @@ describe('images and a model that cannot take them', () => {
       expect(imageMessages[0]!.content).toEqual([
         {
           type: 'text',
-          text: '[image omitted: this request already carries the maximum of 8 images. Call view_image again to see it.]',
+          text:
+            '[image not sent with this request: the request already carries the maximum of 8 images. ' +
+            'This image has no stored file (it was pasted before this agent saved ' +
+            'pasted images, or its file could not be written), so it cannot be fetched again.]',
         },
       ]);
       // History is untouched: all nine images are still there, in order.
@@ -483,6 +486,80 @@ describe('images and a model that cannot take them', () => {
       );
     } finally {
       server.stop();
+    }
+  });
+
+  test('a multi-image paste keeps the budget in the request and names the file it dropped', async () => {
+    const sent: { messages?: { role?: string; content?: unknown }[] }[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        sent.push((await request.json()) as (typeof sent)[number]);
+        return new Response(
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+    });
+    const imageRoot = mkdtempSync(join(tmpdir(), 'babypanda-agent-images-'));
+
+    try {
+      const agent = new BabyPandaAgent(
+        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
+        'test-session-multipaste',
+      );
+      agent.imageRoot = imageRoot;
+      // This model's documented budget is 4 images per request.
+      await agent.setModel('qwen/qwen4-35b-a3b', ProvidersEnum.Nvidia);
+
+      // The user pastes five images in one message.
+      const pasted = Array.from({ length: 5 }, (_, index) => ({
+        type: 'image' as const,
+        image: `data:image/png;base64,${Buffer.from(`paste-${index}`).toString('base64')}`,
+      }));
+      await agent.message({ role: Role.user, content: pasted });
+
+      const body = sent[0]!;
+      const parts = (body.messages ?? []).flatMap((message) =>
+        Array.isArray(message.content)
+          ? (message.content as { type: string; image_url?: { url: string }; text?: string }[])
+          : [],
+      );
+      // Four images ride the request, the fifth is replaced by a placeholder.
+      expect(parts.filter((part) => part.type === 'image_url')).toHaveLength(4);
+      // The images that ride are the first four the user pasted, in the
+      // order they were pasted.
+      expect(
+        parts.filter((part) => part.type === 'image_url').map((part) => part.image_url!.url),
+      ).toEqual(pasted.slice(0, 4).map((part) => part.image));
+      const placeholders = parts.filter((part) => part.type === 'text' && part.text !== undefined);
+      expect(placeholders).toHaveLength(1);
+      // The placeholder names the file the held-back image was written to, so
+      // the model can fetch it back with view_image.
+      const named = placeholders[0]!.text!;
+      expect(named).toContain('Call view_image');
+      const file = /The image is stored at (.+?)\. Call view_image/.exec(named)?.[1];
+      expect(file).toBeDefined();
+      expect(file!.startsWith('/')).toBe(true);
+      expect(existsSync(file!)).toBe(true);
+      // Every pasted image was written to disk, held back or not.
+      const history = (agent as unknown as { messages: MessagesArray }).messages;
+      const held = history.flatMap((message) =>
+        Array.isArray(message.content)
+          ? (message.content as { type: string; path?: string }[])
+              .filter((part) => part.type === 'image')
+              .map((part) => part.path!)
+          : [],
+      );
+      expect(held).toHaveLength(5);
+      for (const path of held) {
+        expect(existsSync(path)).toBe(true);
+      }
+      // The newest paste -- the fifth -- is the one that was held back.
+      expect(named).toContain(held[4]!);
+    } finally {
+      server.stop();
+      rmSync(imageRoot, { recursive: true, force: true });
     }
   });
 

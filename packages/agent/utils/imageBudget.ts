@@ -12,16 +12,12 @@ import { MAX_IMAGE_DATA_URL_BYTES } from '@baby-panda/utils';
  * call appends one), so a long session eventually crosses the limit and
  * every following turn fails with that confusing 422.
  *
- * The cap is applied to the outgoing request only, never to the history: the
- * oldest images are replaced with a text placeholder pointing at
- * `view_image`, so the model can still fetch them again. Replacing with a
- * text part (rather than deleting the part) also guarantees a message's
- * content array never becomes empty, which endpoints reject.
- *
- * The budget works on the INTERNAL message shape, before the conversion to
- * the provider's `image_url` parts: the internal shape is the one that
- * knows which file an image lives in, and the placeholder has to be able to
- * name it.
+ * NOTHING IS DELETED HERE. A request carries the images that fit; every
+ * other image stays in the conversation AND on disk, because every image in
+ * a conversation has a file behind it. The text part that takes an image's
+ * place says so and names the file, so the model can fetch the image with
+ * `view_image` whenever it wants it. A fetched image is the newest one, so
+ * it rides the next request in place of an older one.
  *
  * The byte budget below is the same family of failure: NVIDIA's hosted
  * gateway rejects a request body above 25 MiB with HTTP 400.
@@ -51,135 +47,136 @@ import { MAX_IMAGE_DATA_URL_BYTES } from '@baby-panda/utils';
  */
 export const MAX_IMAGE_REQUEST_BYTES = MAX_IMAGE_DATA_URL_BYTES;
 
-/** Text that stands in for an image part that fell outside the budget. */
-function omittedImagePlaceholder(maxImages: number): string {
+/** Why an image did not ride the request. */
+type Deferred = 'message' | 'request' | 'bytes';
+
+/**
+ * The text that takes an image's place in a request that cannot carry it.
+ *
+ * The wording matters as much as the behavior. The image is not lost, it is
+ * stored, and the placeholder says where it is and how to get it. A
+ * placeholder that reads like a deletion teaches the model to give up on an
+ * image it can still see.
+ *
+ * An image with no path has no file behind it: it was pasted before this
+ * agent started saving pasted images, or its file could not be written. The
+ * placeholder says so, so the model does not hunt for a file that is not
+ * there.
+ */
+function storedImage(reason: string, path?: string): string {
+  if (!path) {
+    return (
+      `[image not sent with this request: ${reason}. ` +
+      'This image has no stored file (it was pasted before this agent saved ' +
+      'pasted images, or its file could not be written), so it cannot be fetched again.]'
+    );
+  }
   return (
-    `[image omitted: this request already carries the maximum of ${maxImages} images. ` +
-    'Call view_image again to see it.]'
+    `[image not sent with this request: ${reason}. ` +
+    `The image is stored at ${path}. Call view_image with that path to see it.]`
   );
 }
 
 /**
- * Text that stands in for an image part dropped for size. Deliberately kept
- * distinct from the count-cap placeholder above: a byte drop is a different
- * failure with a different remedy.
- */
-function omittedImageSizePlaceholder(): string {
-  return '[image omitted: this request would exceed the image size budget. Call view_image again to see it.]';
-}
-
-/** Number of image parts one message carries (images only ride user messages). */
-function imagePartCount(message: MessagesArray[number]): number {
-  if (message.role !== Role.user) return 0;
-  if (!Array.isArray(message.content)) return 0;
-  return message.content.filter((part) => part.type === 'image').length;
-}
-
-/**
- * Caps the image parts of a message list at `maxImages`, NVIDIA's per-request
- * image limit for the model.
+ * Caps the images a single request carries.
  *
- * Counts the image parts across the whole list in message order; when the
- * total exceeds the limit, the OLDEST (`count - maxImages`) images are
- * replaced with a text placeholder -- newest images are always kept. The
- * input array and its message objects are never mutated: only messages that
- * actually change are returned as new objects.
- */
-function capImagesByCount(messages: MessagesArray, maxImages: number): MessagesArray {
-  let total = 0;
-  for (const message of messages) {
-    total += imagePartCount(message);
-  }
-  if (total <= maxImages) return messages;
-
-  let toReplace = total - maxImages;
-  return messages.map((message) => {
-    if (toReplace === 0) return message;
-    if (message.role !== Role.user || !Array.isArray(message.content)) return message;
-    let changed = false;
-    const content = message.content.map((part) => {
-      if (toReplace === 0 || part.type !== 'image') return part;
-      toReplace -= 1;
-      changed = true;
-      return { type: 'text' as const, text: omittedImagePlaceholder(maxImages) };
-    });
-    // New object only for a message that actually lost an image, so
-    // untouched messages keep their identity.
-    return changed ? { ...message, content } : message;
-  });
-}
-
-/**
- * Caps the image parts of a message list at `maxImages` and to
- * `maxImageBytes` of base64 data-URL length together, NVIDIA's per-request
- * image limit for the model.
+ * Two limits apply, and they cut from opposite ends on purpose:
  *
- * Phase 1 keeps the NVIDIA count budget: when the total image parts across
- * the list exceed `maxImages`, the OLDEST images are replaced with a text
- * placeholder -- newest images are always kept. Phase 2 then applies the
- * byte budget to the survivors: the NEWEST images are kept while the running
- * total of their data-URL lengths stays within `maxImageBytes`, and every
- * image older than that boundary is replaced with a distinct size placeholder
- * (an image whose own data URL exceeds the whole budget cannot be sent at
- * all, so it is dropped too, together with everything older than it).
+ * - a MESSAGE carries at most `maxImages` images, and the ones that do not
+ *   fit are its NEWEST: a paste of five images sends the first four, in the
+ *   order they were pasted, and holds the fifth back for later;
+ * - the REQUEST carries at most `maxImages` images as well, and the ones
+ *   that do not fit are its OLDEST: the conversation has moved past them,
+ *   and a freshly fetched image -- the newest one -- always gets in.
+ *
+ * The byte budget is the request's own rule: the newest images whose data
+ * URLs fit are the ones that ride along.
+ *
+ * An image that does not fit is replaced by a text part, never deleted: a
+ * message's content array must not become empty, and the placeholder tells
+ * the model which file to fetch to see the image.
  *
  * The input array and its message objects are never mutated: only messages
- * that actually change are returned as new objects, and unchanged messages
- * keep their identity. A user message's content array never becomes empty.
+ * that actually lose an image are returned as new objects, and untouched
+ * messages keep their identity.
  */
 export function capImagesForRequest(
   messages: MessagesArray,
   maxImages: number,
   maxImageBytes: number = MAX_IMAGE_REQUEST_BYTES,
 ): MessagesArray {
-  const phaseOne = capImagesByCount(messages, maxImages);
-
-  // Index every surviving image part, oldest first.
-  const images: { messageIndex: number; partIndex: number; bytes: number }[] = [];
-  phaseOne.forEach((message, messageIndex) => {
+  // Every image part of the request, oldest first.
+  const images: { bytes: number; path?: string; messageRank: number }[] = [];
+  messages.forEach((message) => {
     if (message.role !== Role.user || !Array.isArray(message.content)) return;
-    message.content.forEach((part, partIndex) => {
-      if (part.type === 'image') {
-        images.push({ messageIndex, partIndex, bytes: part.image.length });
-      }
-    });
+    let messageRank = 0;
+    for (const part of message.content) {
+      if (part.type !== 'image') continue;
+      images.push({ bytes: part.image.length, path: part.path, messageRank });
+      messageRank += 1;
+    }
   });
 
-  // Walk from the NEWEST image backwards, keeping while the running total of
-  // the kept images' data-URL lengths stays within the budget.
+  // Why each image is held back, keyed by its position in `images`.
+  const deferred = new Map<number, Deferred>();
+  const carried: number[] = [];
+  images.forEach((image, index) => {
+    // A message holds at most `maxImages` images; the ones past that are its
+    // newest, so the images the user pasted first keep their place and their
+    // order in front of the model.
+    if (image.messageRank >= maxImages) {
+      deferred.set(index, 'message');
+      return;
+    }
+    carried.push(index);
+  });
+
+  // The request holds at most `maxImages` images as well; the ones past that
+  // are its oldest, so an image the model has just fetched (the newest one)
+  // always gets in.
+  const requestOverflow = Math.max(0, carried.length - maxImages);
+  for (let i = 0; i < requestOverflow; i++) {
+    deferred.set(carried[i]!, 'request');
+  }
+
+  // The byte budget: the newest images whose data URLs fit stay.
   let running = 0;
-  let keepFrom = images.length;
-  for (let i = images.length - 1; i >= 0; i--) {
-    const entry = images[i]!;
-    if (running + entry.bytes <= maxImageBytes) {
-      running += entry.bytes;
-      keepFrom = i;
+  let byteOverflow = 0;
+  for (let i = carried.length - 1; i >= requestOverflow; i--) {
+    const image = images[carried[i]!]!;
+    if (running + image.bytes <= maxImageBytes) {
+      running += image.bytes;
     } else {
-      // Neither this image nor anything older than it fits: drop both.
-      keepFrom = i + 1;
+      // This image does not fit, and neither does anything older than it.
+      byteOverflow = i - requestOverflow + 1;
       break;
     }
   }
-  if (keepFrom === 0) return phaseOne;
-
-  // Every image older than the boundary, plus the boundary image itself.
-  const droppedByMessage = new Map<number, Set<number>>();
-  for (let i = 0; i < keepFrom; i++) {
-    const entry = images[i]!;
-    if (!droppedByMessage.has(entry.messageIndex)) {
-      droppedByMessage.set(entry.messageIndex, new Set());
-    }
-    droppedByMessage.get(entry.messageIndex)!.add(entry.partIndex);
+  for (let i = requestOverflow; i < requestOverflow + byteOverflow; i++) {
+    deferred.set(carried[i]!, 'bytes');
   }
 
-  return phaseOne.map((message, messageIndex) => {
-    const dropped = droppedByMessage.get(messageIndex);
-    if (dropped === undefined) return message;
+  if (deferred.size === 0) return messages;
+
+  let rank = 0;
+  return messages.map((message) => {
     if (message.role !== Role.user || !Array.isArray(message.content)) return message;
-    const content = message.content.map((part, partIndex) => {
-      if (part.type !== 'image' || !dropped.has(partIndex)) return part;
-      return { type: 'text' as const, text: omittedImageSizePlaceholder() };
+    let changed = false;
+    const content = message.content.map((part) => {
+      if (part.type !== 'image') return part;
+      const why = deferred.get(rank++);
+      if (why === undefined) return part;
+      changed = true;
+      const reason =
+        why === 'message'
+          ? `the message carries more than the maximum of ${maxImages} images`
+          : why === 'request'
+            ? `the request already carries the maximum of ${maxImages} images`
+            : `it would exceed the request's image size budget`;
+      return { type: 'text' as const, text: storedImage(reason, part.path) };
     });
-    return { ...message, content };
+    // A new object only for a message that actually lost an image, so
+    // untouched messages keep their identity.
+    return changed ? { ...message, content } : message;
   });
 }

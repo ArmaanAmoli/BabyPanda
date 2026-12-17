@@ -3,25 +3,49 @@ import { Role } from '@baby-panda/types';
 import type { MessagesArray } from '@baby-panda/types';
 import { capImagesForRequest } from './imageBudget';
 
-function imagePart(image: string) {
-  return { type: 'image' as const, image };
+function imagePart(image: string, path?: string) {
+  return path === undefined
+    ? { type: 'image' as const, image }
+    : { type: 'image' as const, image, path };
 }
 
 function textPart(text: string) {
   return { type: 'text' as const, text };
 }
 
-/** The exact placeholder the cap substitutes for an image part. */
-function placeholder(maxImages: number) {
+/**
+ * The exact placeholder an image that is not sent is replaced by. Kept as a
+ * copy of the wording in imageBudget.ts on purpose: the text is part of the
+ * contract with the model, so it is pinned here rather than derived from the
+ * implementation.
+ */
+function storedImage(reason: string, path?: string): string {
+  if (!path) {
+    return (
+      `[image not sent with this request: ${reason}. ` +
+      'This image has no stored file (it was pasted before this agent saved ' +
+      'pasted images, or its file could not be written), so it cannot be fetched again.]'
+    );
+  }
   return (
-    `[image omitted: this request already carries the maximum of ${maxImages} images. ` +
-    'Call view_image again to see it.]'
+    `[image not sent with this request: ${reason}. ` +
+    `The image is stored at ${path}. Call view_image with that path to see it.]`
   );
 }
 
-/** The exact placeholder the byte cap substitutes for an image part. */
-function sizePlaceholder() {
-  return '[image omitted: this request would exceed the image size budget. Call view_image again to see it.]';
+/** The placeholder for an image a single message could not carry. */
+function messagePlaceholder(maxImages: number, path?: string) {
+  return storedImage(`the message carries more than the maximum of ${maxImages} images`, path);
+}
+
+/** The placeholder for an image the request as a whole could not carry. */
+function requestPlaceholder(maxImages: number, path?: string) {
+  return storedImage(`the request already carries the maximum of ${maxImages} images`, path);
+}
+
+/** The placeholder for an image that did not fit the request's byte budget. */
+function sizePlaceholder(path?: string) {
+  return storedImage(`it would exceed the request's image size budget`, path);
 }
 
 describe('capImagesForRequest', () => {
@@ -41,26 +65,106 @@ describe('capImagesForRequest', () => {
     expect(capImagesForRequest(messages, 4)).toBe(messages);
   });
 
-  test('over the limit replaces the oldest images with the placeholder and keeps the newest', () => {
+  test('a paste of five images sends the first four and holds the fifth back', () => {
+    // The rule the user asked for: the images the user pasted first keep
+    // their place, in the order they were pasted, and the newest one is the
+    // one that waits.
     const messages: MessagesArray = [
-      { role: Role.user, content: [imagePart('img-1'), imagePart('img-2')] },
-      { role: Role.user, content: [imagePart('img-3'), imagePart('img-4'), imagePart('img-5')] },
+      {
+        role: Role.user,
+        content: [
+          imagePart('paste-1'),
+          imagePart('paste-2'),
+          imagePart('paste-3'),
+          imagePart('paste-4'),
+          imagePart('paste-5'),
+        ],
+      },
     ];
-    // 5 images against a budget of 4: only the oldest one is replaced.
     const capped = capImagesForRequest(messages, 4);
-    expect(capped).toEqual([
-      { role: Role.user, content: [textPart(placeholder(4)), imagePart('img-2')] },
-      { role: Role.user, content: [imagePart('img-3'), imagePart('img-4'), imagePart('img-5')] },
-    ]);
-    // The newest four are intact, in order.
-    const images = capped.flatMap((message) =>
-      message.role === Role.user && Array.isArray(message.content)
-        ? message.content.flatMap((part) => (part.type === 'image' ? [part.image] : []))
-        : [],
-    );
-    expect(images).toEqual(['img-2', 'img-3', 'img-4', 'img-5']);
-    // A message that lost nothing keeps its identity.
-    expect(capped[1]).toBe(messages[1]);
+    expect(capped[0]).toEqual({
+      role: Role.user,
+      content: [
+        imagePart('paste-1'),
+        imagePart('paste-2'),
+        imagePart('paste-3'),
+        imagePart('paste-4'),
+        textPart(messagePlaceholder(4)),
+      ],
+    });
+    // The images the model sees are the first four, in the order they were
+    // pasted.
+    const sent = (capped[0] as { content: { type: string; image?: string }[] }).content
+      .filter((part) => part.type === 'image')
+      .map((part) => part.image);
+    expect(sent).toEqual(['paste-1', 'paste-2', 'paste-3', 'paste-4']);
+  });
+
+  test('a message holds back its newest images, not its oldest', () => {
+    const messages: MessagesArray = [
+      {
+        role: Role.user,
+        content: [
+          imagePart('img-1'),
+          imagePart('img-2'),
+          imagePart('img-3'),
+          imagePart('img-4'),
+          imagePart('img-5'),
+        ],
+      },
+    ];
+    const capped = capImagesForRequest(messages, 2);
+    expect(capped[0]).toEqual({
+      role: Role.user,
+      content: [
+        imagePart('img-1'),
+        imagePart('img-2'),
+        textPart(messagePlaceholder(2)),
+        textPart(messagePlaceholder(2)),
+        textPart(messagePlaceholder(2)),
+      ],
+    });
+  });
+
+  test('the request holds back its oldest images, so a freshly fetched one rides', () => {
+    // The model fetched the fifth pasted image with view_image, which
+    // appends a message at the end of the conversation. The request rule
+    // drops the OLDEST images, so the freshly fetched one is the one that
+    // survives -- that is what keeps the sequential viewing loop alive.
+    const messages: MessagesArray = [
+      {
+        role: Role.user,
+        content: [
+          imagePart('paste-1'),
+          imagePart('paste-2'),
+          imagePart('paste-3'),
+          imagePart('paste-4'),
+          imagePart('paste-5'),
+        ],
+      },
+      {
+        role: Role.assistant,
+        content: 'let me look at the last one',
+        reasoning_content: '',
+        tool_calls: [],
+      },
+      { role: Role.user, content: [imagePart('fetched-paste-5')] },
+    ];
+    const capped = capImagesForRequest(messages, 4);
+    // The paste keeps its first four; its fifth was held back by the message
+    // rule, and its first fell off the request budget.
+    expect(capped[0]).toEqual({
+      role: Role.user,
+      content: [
+        textPart(requestPlaceholder(4)),
+        imagePart('paste-2'),
+        imagePart('paste-3'),
+        imagePart('paste-4'),
+        textPart(messagePlaceholder(4)),
+      ],
+    });
+    // The freshly fetched image rides the request.
+    expect(capped[2]).toEqual({ role: Role.user, content: [imagePart('fetched-paste-5')] });
   });
 
   test('a message whose only part was an image still ends up with a non-empty content array', () => {
@@ -73,7 +177,7 @@ describe('capImagesForRequest', () => {
     ];
     const capped = capImagesForRequest(messages, 4);
     // The lone image became the placeholder instead of the array being emptied.
-    expect(capped[0]).toEqual({ role: Role.user, content: [textPart(placeholder(4))] });
+    expect(capped[0]).toEqual({ role: Role.user, content: [textPart(requestPlaceholder(4))] });
     for (const message of capped) {
       if (message.role === Role.user && Array.isArray(message.content)) {
         expect(message.content.length).toBeGreaterThan(0);
@@ -90,12 +194,13 @@ describe('capImagesForRequest', () => {
     const capped = capImagesForRequest(messages, 1);
     expect(messages).toEqual(snapshot);
     // The cap still applied to the returned copy: 2 images against a budget
-    // of 1 replaces only the oldest one.
+    // of 1 holds the newest of the message back.
     expect(capped).not.toBe(messages);
     expect(capped[0]).toEqual({
       role: Role.user,
-      content: [textPart(placeholder(1)), imagePart('img-2')],
+      content: [imagePart('img-1'), textPart(messagePlaceholder(1))],
     });
+    expect(capped[1]).toBe(messages[1]);
   });
 
   test('non-user messages pass through untouched even when the cap applies', () => {
@@ -109,7 +214,7 @@ describe('capImagesForRequest', () => {
       { role: Role.tool, content: 'result', tool_call_id: 'call-1' },
       { role: Role.user, content: [imagePart('img-5')] },
     ];
-    // 5 images against a budget of 4: the oldest (img-1) is replaced.
+    // 5 images against a budget of 4: the request holds back its oldest.
     const capped = capImagesForRequest(messages, 4);
     expect(capped[0]).toBe(messages[0]);
     expect(capped[2]).toBe(messages[2]);
@@ -117,13 +222,78 @@ describe('capImagesForRequest', () => {
     expect(capped[1]).toEqual({
       role: Role.user,
       content: [
-        textPart(placeholder(4)),
+        textPart(requestPlaceholder(4)),
         imagePart('img-2'),
         imagePart('img-3'),
         imagePart('img-4'),
       ],
     });
     expect(capped[4]).toBe(messages[4]);
+  });
+});
+
+describe('the placeholder names the file the image can be fetched from', () => {
+  test('an image the request could not carry is replaced by a placeholder that names it', () => {
+    const file = '/home/u/.babypanda/projects/p/assets/image-abc123.png';
+    const messages: MessagesArray = [
+      { role: Role.user, content: [imagePart('img-1', file)] },
+      { role: Role.user, content: [imagePart('img-2', '/tmp/other.png')] },
+    ];
+    const capped = capImagesForRequest(messages, 1);
+    // The oldest image does not ride the request, and its placeholder tells
+    // the model which file to fetch to see it.
+    expect(capped[0]).toEqual({
+      role: Role.user,
+      content: [textPart(requestPlaceholder(1, file))],
+    });
+    expect((capped[0] as { content: { text: string }[] }).content[0]!.text).toContain(file);
+    expect((capped[0] as { content: { text: string }[] }).content[0]!.text).toContain(
+      'Call view_image',
+    );
+    // The kept image keeps its own path.
+    expect(capped[1]).toEqual({
+      role: Role.user,
+      content: [imagePart('img-2', '/tmp/other.png')],
+    });
+  });
+
+  test('an image without a path gets a placeholder that says there is no file', () => {
+    const messages: MessagesArray = [
+      { role: Role.user, content: [imagePart('img-1')] },
+      { role: Role.user, content: [imagePart('img-2')] },
+    ];
+    const capped = capImagesForRequest(messages, 1);
+    const text = (capped[0] as { content: { text: string }[] }).content[0]!.text;
+    expect(text).toBe(requestPlaceholder(1));
+    // No file behind it, so the model must not go looking for one.
+    expect(text).toContain('no stored file');
+    expect(text).not.toContain('Call view_image');
+  });
+
+  test('the byte cap names the file too', () => {
+    const file = '/tmp/big.png';
+    const messages: MessagesArray = [
+      { role: Role.user, content: [imagePart('x'.repeat(100), file)] },
+    ];
+    const capped = capImagesForRequest(messages, 4, 50);
+    expect(capped[0]).toEqual({
+      role: Role.user,
+      content: [textPart(sizePlaceholder(file))],
+    });
+  });
+
+  test('the placeholder says the image is stored, never that it is gone', () => {
+    const messages: MessagesArray = [
+      { role: Role.user, content: [imagePart('img-1', '/tmp/a.png')] },
+      { role: Role.user, content: [imagePart('img-2', '/tmp/b.png')] },
+    ];
+    const capped = capImagesForRequest(messages, 1);
+    const text = (capped[0] as { content: { text: string }[] }).content[0]!.text;
+    expect(text).toContain('not sent with this request');
+    expect(text).toContain('stored at /tmp/a.png');
+    expect(text).not.toContain('omitted');
+    expect(text).not.toContain('deleted');
+    expect(text).not.toContain('dropped');
   });
 });
 
@@ -179,31 +349,31 @@ describe('capImagesForRequest byte cap', () => {
     expect((capped[0] as { content: unknown[] }).content.length).toBeGreaterThan(0);
   });
 
-  test('the count cap runs first, then the byte cap applies to the survivors', () => {
-    // 3 images against a count budget of 2: the oldest image becomes the count
-    // placeholder first. The two survivors then exceed the byte budget, so the
-    // middle image is replaced with the SIZE placeholder while the newest stays.
+  test('the message cap holds back the newest, the byte cap the ones that do not fit', () => {
+    // 3 images against a count budget of 2: the message holds back its
+    // newest image. The two survivors then exceed the byte budget, so the
+    // older of them is held back by the byte rule while the newer one rides.
     const messages: MessagesArray = [
       {
         role: Role.user,
         content: [
-          imagePart('oldest-' + 'o'.repeat(112)), // 119 bytes
-          imagePart('middle-' + 'm'.repeat(52)), // 59 bytes
-          imagePart('newest-' + 'n'.repeat(42)), // 49 bytes
+          imagePart('oldest-' + 'o'.repeat(53)), // 60 bytes
+          imagePart('middle-' + 'm'.repeat(23)), // 30 bytes
+          imagePart('newest-' + 'n'.repeat(32)), // 39 bytes
         ],
       },
     ];
-    const capped = capImagesForRequest(messages, 2, 100);
+    const capped = capImagesForRequest(messages, 2, 50);
     expect(capped[0]).toEqual({
       role: Role.user,
       content: [
-        textPart(placeholder(2)), // count placeholder for the oldest image
-        textPart(sizePlaceholder()), // byte placeholder for the one that does not fit
-        imagePart('newest-' + 'n'.repeat(42)),
+        textPart(sizePlaceholder()), // the byte budget does not fit the oldest
+        imagePart('middle-' + 'm'.repeat(23)),
+        textPart(messagePlaceholder(2)), // the message holds back its newest
       ],
     });
     // The two placeholders are distinct texts.
-    expect(sizePlaceholder()).not.toBe(placeholder(2));
+    expect(sizePlaceholder()).not.toBe(messagePlaceholder(2));
   });
 
   test('the input is not mutated and unchanged messages keep their identity', () => {
@@ -260,18 +430,5 @@ describe('capImagesForRequest byte cap', () => {
       role: Role.user,
       content: [imagePart('data:image/png;base64,' + 'A'.repeat(300))],
     });
-  });
-
-  test('the count placeholder text is untouched by the byte placeholder', () => {
-    // Budget small enough to drop the image while the count cap is satisfied,
-    // so only the size placeholder appears -- and it differs from the count
-    // placeholder the first phase substitutes.
-    const messages: MessagesArray = [{ role: Role.user, content: [imagePart('x'.repeat(60))] }];
-    const capped = capImagesForRequest(messages, 4, 50);
-    const content = (capped[0] as { content: { type: string; text?: string }[] }).content;
-    expect(content).toEqual([{ type: 'text', text: sizePlaceholder() }]);
-    expect(content[0]!.text).not.toBe(placeholder(4));
-    expect(content[0]!.text!).toContain('image size budget');
-    expect(content[0]!.text!).not.toContain('maximum of');
   });
 });
