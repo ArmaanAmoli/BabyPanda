@@ -36,6 +36,7 @@ const page: DocPage = {
         ['`mkdir`', 'Create a folder'],
         ['`delete`', 'Delete a file or directory'],
         ['`shell`', 'Execute a shell command in the current project'],
+        ['`kill_shell`', 'Stop a background shell started with `isAsync: true`'],
         ['`web_search`', 'Search the web and return relevant links'],
         ['`get_web_page`', 'Fetch the content of one or more web pages'],
         ['`add_content_to_memory`', 'Append a durable fact to project memory'],
@@ -49,6 +50,14 @@ const page: DocPage = {
     {
       kind: 'p',
       text: 'The two web tools are opt-in. They are only offered to the model when an Exa key is configured, and when it is not, a system message says so explicitly — an unconfigured install never advertises a tool that cannot run, and the model is told why so it does not invent a workaround.',
+    },
+    {
+      kind: 'p',
+      text: 'A `shell` call with `isAsync: true` returns straight away with a process id and the path of the log file the command writes its output to, instead of waiting for the command to finish. The agent keeps the function that stops the process in a map keyed by that id, so the model can only stop a command it started, by handing the id back to the `kill_shell` tool. A background command has no timeout: it runs until it finishes or until `kill_shell` stops it.',
+    },
+    {
+      kind: 'p',
+      text: 'The same id works in the other direction: a `shell` call that carries a `processId` writes its command to the stdin of that running background process instead of starting a new one. Leave `processId` out to start a new command. Start the background command as `bash` to get a shell that reads the commands sent to it, and read the log file for what it answers.',
     },
     {
       kind: 'p',

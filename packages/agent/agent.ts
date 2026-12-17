@@ -78,6 +78,19 @@ export interface PermissionAwareAgent {
   setAllowAlwaysTrue(): void;
   setBypassPermissions(enabled: boolean): void;
 }
+
+/**
+ * The handles the agent keeps for a background shell process: enough to stop
+ * it and to write a command to it, plus where its output goes.
+ */
+export interface BackgroundShellProcess {
+  /** Where the command's stdout and stderr are written. */
+  logFilePath: string;
+  /** Stops the process (and the process group it leads). */
+  kill: () => boolean;
+  /** Writes to the running command's stdin. */
+  write: (data: string) => boolean;
+}
 const CONTENT_SAFETY_REJECTION = 'input rejected by content safety screening';
 const CONTENT_SAFETY_RECOVERY_INSTRUCTION =
   'The previous message was rejected by NVIDIA content safety screening and has been ' +
@@ -137,6 +150,15 @@ export class BabyPandaAgent extends EventEmitter {
   private permissionWaiters = new Map<string, (granted: boolean) => void>(); // tool call id - permissionGranted
   private readonly activeSubAgents = new Set<PermissionAwareAgent>();
   private alwaysAllowBash = false; // when close session we reset this variable thats why not stored in db
+  /**
+   * Handles of the background shell processes this agent started, keyed by
+   * the process id handed to the model.
+   *
+   * The map is the only place that can reach such a process: the model never
+   * receives the handles themselves, only the id, and the `kill_shell` and
+   * `shell` tools look them up here.
+   */
+  private readonly backgroundShellProcesses = new Map<string, BackgroundShellProcess>();
   // Session-scoped and in-memory only, never persisted. Unlike alwaysAllowBash,
   // this one is reversible via setBypassPermissions.
   private bypassPermissions = false;
@@ -369,6 +391,41 @@ export class BabyPandaAgent extends EventEmitter {
   ): Promise<McpToolCallResult> {
     return this.mcp.callTool(server, tool, args);
   }
+
+  /** Registers the handles of a background shell process. */
+  registerBackgroundShellProcess(processId: string, process: BackgroundShellProcess): void {
+    this.backgroundShellProcesses.set(processId, process);
+  }
+
+  /** Drops a background shell process that exited on its own. */
+  unregisterBackgroundShellProcess(processId: string): void {
+    this.backgroundShellProcesses.delete(processId);
+  }
+
+  /**
+   * The handles of a background shell process, or undefined when the id is
+   * unknown — the process was never started by this agent, or it exited and
+   * was dropped from the registry.
+   */
+  getBackgroundShellProcess(processId: string): BackgroundShellProcess | undefined {
+    return this.backgroundShellProcesses.get(processId);
+  }
+
+  /**
+   * Stops a background shell process by the id the model was given.
+   *
+   * `found` is false when the id is unknown — the process was never started
+   * by this agent, or it exited and was dropped from the registry. `killed` is
+   * false when the process was known but had already exited.
+   */
+  killBackgroundShellProcess(processId: string): { found: boolean; killed: boolean } {
+    const process = this.backgroundShellProcesses.get(processId);
+    if (process === undefined) return { found: false, killed: false };
+    const killed = process.kill();
+    this.backgroundShellProcesses.delete(processId);
+    return { found: true, killed };
+  }
+
   private async getNoMessages() {
     const session = await getSession(this.sessionId);
     if (!session[0] || session[0].messagesCount == null) {

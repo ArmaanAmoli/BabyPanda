@@ -245,6 +245,20 @@ describe('subagent bullet', () => {
 	});
 });
 
+describe('kill_shell bullet', () => {
+	test('shows "killing" with the process id of the background shell', () => {
+		const call: ToolCallEntry = {
+			id: 'k1',
+			name: 'kill_shell',
+			arguments: {processId: '9d0fc830-52a1-4766-bb4c-48a2142ccc6e'},
+			status: 'running',
+		};
+		const bullet = buildBullets([call])[0]!;
+		expect(bullet.verb).toBe('killing');
+		expect(bullet.target).toBe('9d0fc830-52a1-4766-bb4c-48a2142ccc6e');
+	});
+});
+
 describe('bullet glyph', () => {
 	test('a running bullet blinks; settled bullets do not', () => {
 		expect(bulletGlyph('running')).toBe('\u001b[5m●\u001b[25m');

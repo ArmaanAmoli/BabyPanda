@@ -14,6 +14,7 @@ import {
   ReadSkillSchema,
   AddSkillSchema,
   ShellCallSchema,
+  KillShellCallSchema,
   ViewImageCallSchema,
   ToolError,
   Role,
@@ -30,7 +31,7 @@ import type { Tool } from '../types';
 import type { BabyPandaAgent } from '../agent';
 import { read, edit, glob, del, list, write, mkdir } from './filesystem';
 import { grep } from './grep';
-import { shell } from './shell';
+import { shell, isBackgroundTask } from './shell';
 import { webSearch } from './webSearch';
 import { getWebPage } from './getWebPageContent';
 import { imagePathToURL } from './viewImage';
@@ -222,6 +223,23 @@ function invalidArgs(
 ): { content: string; success: false; error: string } {
   const message = `Invalid arguments for tool "${name}": ${error.message}`;
   return { content: message, success: false, error: message };
+}
+
+/**
+ * The timeout a shell call runs under.
+ *
+ * A background command runs until it finishes or is stopped with
+ * `kill_shell`, so it has no timeout at all. The timeout the model sent is
+ * not applied to it: that argument is filled in on its own — a schema
+ * default, or a model that copies the number out of the description — and
+ * a cap the model never really asked for would stop a dev server after
+ * two minutes.
+ */
+export function resolveShellTimeout(
+  parsedTimeout: number | undefined,
+  isAsync: boolean,
+): number | undefined {
+  return isAsync ? undefined : parsedTimeout;
 }
 
 /**
@@ -497,6 +515,20 @@ export class ToolExecutor {
             return { content: errorToString(err), success: false, error: errorToString(err) };
           }
         }
+        case 'kill_shell': {
+          const parsed = KillShellCallSchema.safeParse(args);
+          if (!parsed.success) return invalidArgs('kill_shell', parsed.error);
+          const { found, killed } = this.parent.killBackgroundShellProcess(parsed.data.processId);
+          if (!found) {
+            const message = `No background shell process with id "${parsed.data.processId}" is known to this session. It may have already exited.`;
+            return { content: message, success: false, error: message };
+          }
+          if (!killed) {
+            const message = `Background shell process "${parsed.data.processId}" had already exited; nothing was killed.`;
+            return { content: message, success: false, error: message };
+          }
+          return ok(`Killed background shell process "${parsed.data.processId}".`);
+        }
         default: {
           // External MCP tools arrive as mcp__<server>__<tool>; anything else
           // is genuinely unknown.
@@ -526,6 +558,12 @@ export class ToolExecutor {
       await this.onToolResult({ call, content: errorMessage, success: false, error: errorMessage });
       throw new ToolError(errorMessage);
     }
+    // A call that names a running background process writes to it instead of
+    // starting a new one.
+    if (parsed.data.processId !== undefined) {
+      await this.writeToBackgroundShell(call, parsed.data.processId, parsed.data.command);
+      return;
+    }
     const permissionObject: UserPermission = {
       toolCallId: call.id,
       permission: false,
@@ -543,10 +581,102 @@ export class ToolExecutor {
       });
       return;
     }
-    const rawResult = await shell(parsed.data.command, parsed.data.timeout!);
+    // A background command runs until it finishes or is stopped with
+    // `kill_shell`, so it has no timeout. A foreground command gets the
+    // default one.
+    const timeout = resolveShellTimeout(parsed.data.timeout, parsed.data.isAsync);
+    const rawResult = await shell({
+      command: parsed.data.command,
+      timeout,
+      isAsync: parsed.data.isAsync,
+      onExit: (processId) => this.parent.unregisterBackgroundShellProcess(processId),
+    });
+
+    if (isBackgroundTask(rawResult)) {
+      // The handles stay with the agent: the model only gets the id and
+      // reaches the process through `kill_shell` and through a shell call
+      // that names the id.
+      this.parent.registerBackgroundShellProcess(rawResult.id, {
+        logFilePath: rawResult.logFilePath,
+        kill: rawResult.kill,
+        write: rawResult.write,
+      });
+      if (rawResult.exited) {
+        // The command finished before it could be registered.
+        this.parent.unregisterBackgroundShellProcess(rawResult.id);
+      }
+      await this.onToolResult({
+        call,
+        content: JSON.stringify({
+          processId: rawResult.id,
+          pid: rawResult.pid,
+          logFilePath: rawResult.logFilePath,
+        }),
+        success: true,
+      });
+      return;
+    }
+
     await this.onToolResult({
       call,
       content: JSON.stringify(rawResult),
+      success: true,
+    });
+  }
+
+  /**
+   * Writes a command to the stdin of a background shell process that is
+   * already running, instead of starting a new one.
+   *
+   * The command is still a command, so it asks for permission like any other
+   * shell call: the background process was allowed once, this is a new
+   * command for it.
+   */
+  private async writeToBackgroundShell(
+    call: Tool,
+    processId: string,
+    command: string,
+  ): Promise<void> {
+    const target = this.parent.getBackgroundShellProcess(processId);
+    if (target === undefined) {
+      // Say how to start a command, so a model that filled the id in with a
+      // made-up value recovers in one step instead of trying another one.
+      const message = `No background shell process with the id "${processId}" is known to this session. It may have already exited. Leave the process id out to start a new command instead.`;
+      await this.onToolResult({ call, content: message, success: false, error: message });
+      return;
+    }
+    const permissionObject: UserPermission = {
+      toolCallId: call.id,
+      permission: false,
+      content: command,
+    };
+    const granted = await this.requestPermission(permissionObject);
+    if (!granted) {
+      const deniedMessage =
+        '[PERMISSION DENIED] Command execution denied by user. Ask the user for clarification or alternative instructions.';
+      await this.onToolResult({
+        call,
+        content: deniedMessage,
+        success: false,
+        error: deniedMessage,
+      });
+      return;
+    }
+    // A line-oriented child (a shell, `cat`, a REPL) only sees the command
+    // once it arrives as a whole line.
+    const input = command.endsWith('\n') ? command : `${command}\n`;
+    if (!target.write(input)) {
+      const message = `Background shell process "${processId}" had already exited; nothing was written.`;
+      await this.onToolResult({ call, content: message, success: false, error: message });
+      return;
+    }
+    await this.onToolResult({
+      call,
+      content: JSON.stringify({
+        processId,
+        logFilePath: target.logFilePath,
+        wrote: input,
+      }),
       success: true,
     });
   }
