@@ -57,6 +57,10 @@ const page: DocPage = {
     },
     {
       kind: 'p',
+      text: 'The same id works in the other direction: a `shell` call that carries an `id` writes its command to the stdin of that running background process instead of starting a new one. Start the background command as `bash` to get a shell that reads the commands sent to it, and read the log file for what it answers.',
+    },
+    {
+      kind: 'p',
       text: 'Connected MCP servers add their own tools to the list dynamically, named `mcp__<server>__<tool>` (for example `mcp__playwright__browser_navigate`). They are rebuilt on every turn, so connecting, disconnecting or removing a server is reflected on the next request; there is no separate permission prompt for them beyond the `/mcp` menu actions themselves.',
     },
     { kind: 'heading', level: 2, text: 'Permissions' },
