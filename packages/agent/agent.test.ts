@@ -1603,9 +1603,9 @@ describe('shell permission bypass', () => {
     (agent as unknown as { permissionWaiters: Map<string, unknown> }).permissionWaiters.size;
 
   const createSubAgentDouble = () => ({
-    setPermission: mock((_toolCallId: string, _granted: boolean) => {}),
+    setPermission: mock(() => {}),
     setAllowAlwaysTrue: mock(() => {}),
-    setBypassPermissions: mock((_enabled: boolean) => {}),
+    setBypassPermissions: mock(() => {}),
   });
 
   const newAgent = (sessionId: string): InstanceType<typeof BabyPandaAgent> =>
