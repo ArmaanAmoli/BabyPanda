@@ -1792,7 +1792,7 @@ describe('background shell', () => {
           return new Response(
             toolCallReply('call-write-shell', 'shell', {
               command: 'hello from the model',
-              id: shellResult.processId,
+              processId: shellResult.processId,
             }),
             { status: 200, headers: { 'content-type': 'text/event-stream' } },
           );
@@ -1862,7 +1862,7 @@ describe('background shell', () => {
         const response = firstRequest
           ? toolCallReply('call-write-unknown', 'shell', {
               command: 'ls',
-              id: 'not-a-real-process',
+              processId: 'not-a-real-process',
             })
           : sse([{ choices: [{ delta: { content: 'nothing happened' }, finish_reason: 'stop' }] }]);
         return new Response(response, {

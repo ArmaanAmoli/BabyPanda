@@ -57,7 +57,7 @@ const page: DocPage = {
     },
     {
       kind: 'p',
-      text: 'The same id works in the other direction: a `shell` call that carries an `id` writes its command to the stdin of that running background process instead of starting a new one. Start the background command as `bash` to get a shell that reads the commands sent to it, and read the log file for what it answers.',
+      text: 'The same id works in the other direction: a `shell` call that carries a `processId` writes its command to the stdin of that running background process instead of starting a new one. Leave `processId` out to start a new command. Start the background command as `bash` to get a shell that reads the commands sent to it, and read the log file for what it answers.',
     },
     {
       kind: 'p',

@@ -543,8 +543,8 @@ export class ToolExecutor {
     }
     // A call that names a running background process writes to it instead of
     // starting a new one.
-    if (parsed.data.id !== undefined) {
-      await this.writeToBackgroundShell(call, parsed.data.id, parsed.data.command);
+    if (parsed.data.processId !== undefined) {
+      await this.writeToBackgroundShell(call, parsed.data.processId, parsed.data.command);
       return;
     }
     const permissionObject: UserPermission = {

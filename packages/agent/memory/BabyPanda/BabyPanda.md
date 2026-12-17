@@ -335,9 +335,10 @@ produced.
   exactly as the shell call returned it.
 - A background command has no timeout unless you set one explicitly.
 - To send another command to a background process that is still running, pass
-  its process id as the `id` of the shell call: the command is written to the
-  process instead of starting a new one. Start the background command as
-  `bash` to get a shell that reads the commands you send it.
+  its process id as the `processId` of the shell call: the command is written
+  to the process instead of starting a new one. Leave `processId` out to start
+  a new command. Start the background command as `bash` to get a shell that
+  reads the commands you send it.
 
 ## Filesystem and shell safety
 
