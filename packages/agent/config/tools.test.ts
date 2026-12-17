@@ -4,7 +4,7 @@ import { baseTools } from './tools';
 
 const shellTool = baseTools.find((tool) => tool.function.name === 'shell')!;
 const parameters = shellTool.function.parameters as {
-  properties: Record<string, { description?: string }>;
+  properties: Record<string, { description?: string; default?: unknown }>;
   required?: string[];
 };
 
@@ -32,5 +32,19 @@ describe('shell tool schema', () => {
     expect(ShellCallSchema.safeParse({ command: 'ls', processId: 'abc' }).success).toBe(true);
     // An empty id is not a process id.
     expect(ShellCallSchema.safeParse({ command: 'ls', processId: '' }).success).toBe(false);
+  });
+
+  test('the timeout carries no default', () => {
+    // The provider copies a JSON Schema default into the arguments of every
+    // call, so a default here puts a timeout on every background command and
+    // stops it after 120 seconds. The default belongs to the schema the
+    // executor validates against.
+    const timeout = parameters.properties['timeout'];
+    expect(timeout?.default).toBeUndefined();
+    expect(timeout?.description).toBeDefined();
+  });
+
+  test('a command without a timeout still gets the default one', () => {
+    expect(ShellCallSchema.parse({ command: 'ls' }).timeout).toBe(120000);
   });
 });

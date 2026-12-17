@@ -140,7 +140,19 @@ export const baseTools: ModelTool[] = [
         type: 'object',
         properties: {
           command: { type: 'string', minLength: 1 },
-          timeout: { type: 'integer', minimum: 1, maximum: 600000, default: 120000 },
+          timeout: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 600000,
+            // No `default` here on purpose. The provider copies a JSON Schema
+            // default into the arguments of every call, and the executor reads
+            // a timeout off the raw arguments to tell "the model asked for one"
+            // from "nobody asked for one". With a default, every background
+            // command would carry one and be stopped after 120 seconds. The
+            // default belongs to the schema the executor validates against.
+            description:
+              'Maximum time the command may run, in milliseconds. Leave it out for the default of 120 seconds. A background command runs until it finishes or is stopped with kill_shell, so set this here if it must not run forever.',
+          },
           isAsync: {
             type: 'boolean',
             default: false,
