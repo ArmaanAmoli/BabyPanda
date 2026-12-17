@@ -147,6 +147,12 @@ export const baseTools: ModelTool[] = [
             description:
               'Run the command in the background. When true the call returns immediately with a process id and the path of the log file the output is written to: read that file for the output, and pass the process id to kill_shell to stop the command. When false the call waits for the command to finish and returns its output.',
           },
+          id: {
+            type: 'string',
+            minLength: 1,
+            description:
+              'The process id of a background shell that is already running. When it is set, the command is written to that process instead of starting a new one, and isAsync is ignored.',
+          },
         },
         required: ['command'],
         additionalProperties: false,

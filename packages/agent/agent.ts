@@ -399,6 +399,15 @@ export class BabyPandaAgent extends EventEmitter {
   }
 
   /**
+   * The handles of a background shell process, or undefined when the id is
+   * unknown — the process was never started by this agent, or it exited and
+   * was dropped from the registry.
+   */
+  getBackgroundShellProcess(processId: string): BackgroundShellProcess | undefined {
+    return this.backgroundShellProcesses.get(processId);
+  }
+
+  /**
    * Stops a background shell process by the id the model was given.
    *
    * `found` is false when the id is unknown — the process was never started

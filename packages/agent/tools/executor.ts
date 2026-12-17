@@ -541,6 +541,12 @@ export class ToolExecutor {
       await this.onToolResult({ call, content: errorMessage, success: false, error: errorMessage });
       throw new ToolError(errorMessage);
     }
+    // A call that names a running background process writes to it instead of
+    // starting a new one.
+    if (parsed.data.id !== undefined) {
+      await this.writeToBackgroundShell(call, parsed.data.id, parsed.data.command);
+      return;
+    }
     const permissionObject: UserPermission = {
       toolCallId: call.id,
       permission: false,
@@ -598,6 +604,61 @@ export class ToolExecutor {
     await this.onToolResult({
       call,
       content: JSON.stringify(rawResult),
+      success: true,
+    });
+  }
+
+  /**
+   * Writes a command to the stdin of a background shell process that is
+   * already running, instead of starting a new one.
+   *
+   * The command is still a command, so it asks for permission like any other
+   * shell call: the background process was allowed once, this is a new
+   * command for it.
+   */
+  private async writeToBackgroundShell(
+    call: Tool,
+    processId: string,
+    command: string,
+  ): Promise<void> {
+    const target = this.parent.getBackgroundShellProcess(processId);
+    if (target === undefined) {
+      const message = `No background shell process with id "${processId}" is known to this session. It may have already exited.`;
+      await this.onToolResult({ call, content: message, success: false, error: message });
+      return;
+    }
+    const permissionObject: UserPermission = {
+      toolCallId: call.id,
+      permission: false,
+      content: command,
+    };
+    const granted = await this.requestPermission(permissionObject);
+    if (!granted) {
+      const deniedMessage =
+        '[PERMISSION DENIED] Command execution denied by user. Ask the user for clarification or alternative instructions.';
+      await this.onToolResult({
+        call,
+        content: deniedMessage,
+        success: false,
+        error: deniedMessage,
+      });
+      return;
+    }
+    // A line-oriented child (a shell, `cat`, a REPL) only sees the command
+    // once it arrives as a whole line.
+    const input = command.endsWith('\n') ? command : `${command}\n`;
+    if (!target.write(input)) {
+      const message = `Background shell process "${processId}" had already exited; nothing was written.`;
+      await this.onToolResult({ call, content: message, success: false, error: message });
+      return;
+    }
+    await this.onToolResult({
+      call,
+      content: JSON.stringify({
+        processId,
+        logFilePath: target.logFilePath,
+        wrote: input,
+      }),
       success: true,
     });
   }
