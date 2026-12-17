@@ -455,6 +455,12 @@ export const ShellCallSchema = z.object({
   command: z.string().min(1),
   timeout: z.number().int().positive().max(600_000).default(120000).optional(),
   isAsync: z.boolean().default(false),
+  /**
+   * The process id of a background shell that is already running. When it is
+   * set, the command is written to that process instead of starting a new
+   * one, and `isAsync` is ignored.
+   */
+  id: z.string().min(1).optional(),
 });
 
 /**
