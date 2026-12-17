@@ -27,6 +27,7 @@ import {
 import {ChatBox} from './components/ChatBox';
 import {SubAgentView} from './components/SubAgentView';
 import {StatusBar} from './components/statusBar';
+import {BypassBadge} from './components/bypassBadge';
 import {
 	ContentType,
 	ReasoningEffort,
@@ -72,6 +73,7 @@ import {buildTranscriptBoxes} from './utils/responseSlots';
 import {getSlashMenuHeight, type SlashMenuEntry} from './utils/slashMenuLayout';
 import {useSubAgents} from './context/SubAgents';
 import {buildViewOptions, MAIN_VIEW} from './utils/viewSelector';
+import {nextBypassPermissions} from './utils/bypass';
 
 const SLASH_COMMANDS: {name: string; description: string}[] = [
 	{name: 'provider', description: 'switch provider'},
@@ -86,6 +88,10 @@ const SLASH_COMMANDS: {name: string; description: string}[] = [
 	{
 		name: 'mcp',
 		description: 'manage external MCP servers (add, remove, connect)',
+	},
+	{
+		name: 'bypass',
+		description: 'toggle bypass mode for shell permissions',
 	},
 ];
 export default function App() {
@@ -164,6 +170,11 @@ export default function App() {
 	const {rows, columns} = useTerminal();
 	const {focusMessage, moveFocus, focusedMessageIndex} = useVisibleMessages();
 	const settings = useSettings();
+	// The bypass badge flips optimistically on send and is then reconciled
+	// by the server's setting push. The ref mirrors the latest intended
+	// value so two rapid /bypass invocations compute opposite targets even
+	// before React re-renders or the first acknowledgement arrives.
+	const bypassTargetRef = useRef(settings.bypass.bypassPermissions);
 	const {clearToolCalls} = useToolCalls();
 	const {toggleGroup} = useToolCallUi();
 	const {toggleReasoning} = useReasoningUi();
@@ -491,6 +502,12 @@ export default function App() {
 		refreshSkills();
 	}, []);
 
+	// Authoritative pushes (ack, reconnect, or context update) win over the
+	// optimistic value once they land.
+	useEffect(() => {
+		bypassTargetRef.current = settings.bypass.bypassPermissions;
+	}, [settings.bypass.bypassPermissions]);
+
 	useEffect(() => {
 		let cancelled = false;
 		const loadProviders = async () => {
@@ -683,6 +700,29 @@ export default function App() {
 			// surprise the user, so the submit is blocked instead.
 			if (images.length > 0) {
 				showClipboardStatus("Commands can't carry images — remove them first");
+				return;
+			}
+			if (token === 'bypass') {
+				// Without a socket there is nothing to send, so the badge must
+				// not flip either; the user keeps the current state.
+				if (!socket) {
+					showClipboardStatus('Not connected — cannot toggle bypass mode');
+				} else {
+					// Optimistic flip: the ref holds the latest intended value, so
+					// rapid invocations alternate even before the ack arrives.
+					const target = nextBypassPermissions(bypassTargetRef.current);
+					bypassTargetRef.current = target;
+					settings.bypass.setBypassPermissions(target);
+					socket.send(
+						JSON.stringify({
+							eventType: WsEventTypes.setting,
+							setting: {bypassPermissions: target},
+						}),
+					);
+				}
+				setPrompt(textValue(''));
+				setIsCommand(false);
+				setSlashMenuOpen(false);
 				return;
 			}
 			// execute command
@@ -1312,6 +1352,9 @@ export default function App() {
 					)}
 				</Box>
 			</Box>
+			{/* Anchored to the top-right corner like the clipboard toast, but
+			    always visible while bypass mode is on. */}
+			<BypassBadge enabled={settings.bypass.bypassPermissions} />
 			{clipboardStatus && (
 				<Box
 					position="absolute"

@@ -30,6 +30,7 @@ const page: DocPage = {
           '`/mcp`',
           'Manage external MCP servers: opens the menu; also `/mcp add …`, `/mcp remove …`, `/mcp connect …`, `/mcp disconnect …`',
         ],
+        ['`/bypass`', 'Toggle bypass mode for shell permissions'],
         ['`/<skill-name> <args>`', 'Activate a skill, with optional arguments'],
       ],
     },
@@ -123,6 +124,33 @@ const page: DocPage = {
     {
       kind: 'p',
       text: 'Connected servers contribute their tools to the model as `mcp__<server>__<tool>`, rebuilt on every turn, so a server removed mid-session stops contributing on the next request.',
+    },
+    { kind: 'heading', level: 2, text: '/bypass' },
+    {
+      kind: 'p',
+      text: 'A toggle: entering `/bypass` enables shell permission bypass, and entering it again disables it.',
+    },
+    {
+      kind: 'p',
+      text: 'While enabled, shell commands run without a permission prompt, for the main agent and for every subagent, including subagents created after it was enabled. Disabling restores the normal permission prompts.',
+    },
+    {
+      kind: 'p',
+      text: 'A red `BYPASS MODE ON` indicator stays in the CLI’s top-right corner while it is on, and disappears when it is turned off.',
+    },
+    {
+      kind: 'p',
+      text: 'It stays on for the current agent session until you turn it off explicitly. The flag is held in memory only and is not persisted across an agent/server restart; reconnecting to the same live agent resynchronizes it.',
+    },
+    {
+      kind: 'p',
+      text: '`Always Allow`, chosen from a permission prompt, is a separate grant and is not revoked by turning `/bypass` off.',
+    },
+    {
+      kind: 'callout',
+      variant: 'warning',
+      title: 'Bypass skips prompts, not danger',
+      text: 'Bypass only skips the shell permission prompts; it does not make any command safer.',
     },
     { kind: 'heading', level: 2, text: 'Skills' },
     {
