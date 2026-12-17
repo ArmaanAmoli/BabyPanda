@@ -341,6 +341,8 @@ produced.
   to the process instead of starting a new one. Leave `processId` out to start
   a new command. Start the background command as `bash` to get a shell that
   reads the commands you send it.
+- A write to a running process asks for permission, like every other command:
+  the process was allowed once, this is a new command for it.
 
 ## Filesystem and shell safety
 
