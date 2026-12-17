@@ -6,6 +6,12 @@ import {
   LOG_TTL_ENV_VAR,
 } from './src/writeLog';
 import getProjectName from './src/getProjectName';
+import {
+  MAX_IMAGE_DATA_URL_BYTES,
+  MAX_IMAGE_BASE64_BYTES,
+  MAX_IMAGE_DECODED_BYTES,
+  PNG_DATA_URL_PREFIX,
+} from './src/imageBudget';
 import { dbToAgentMessages } from './src/dbToAgentMessage';
 import { formatErrorChain } from './src/formatErrorChain';
 import {
@@ -50,6 +56,10 @@ export {
   DEFAULT_LOG_TTL_DAYS,
   LOG_TTL_ENV_VAR,
   getProjectName,
+  MAX_IMAGE_DATA_URL_BYTES,
+  MAX_IMAGE_BASE64_BYTES,
+  MAX_IMAGE_DECODED_BYTES,
+  PNG_DATA_URL_PREFIX,
   dbToAgentMessages,
   formatErrorChain,
   UNTITLED_SESSION_NAME_PREFIX,

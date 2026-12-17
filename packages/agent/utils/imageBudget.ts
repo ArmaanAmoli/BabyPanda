@@ -1,5 +1,6 @@
 import { Role } from '@baby-panda/types';
 import type { MessagesArray } from '@baby-panda/types';
+import { MAX_IMAGE_DATA_URL_BYTES } from '@baby-panda/utils';
 
 /**
  * Per-request image budget.
@@ -41,8 +42,14 @@ import type { MessagesArray } from '@baby-panda/types';
  * The budget is measured in the BYTES OF THE BASE64 DATA-URL STRINGS that
  * actually go into the request body; base64 is ASCII, so string length ==
  * byte length.
+ *
+ * The figure is the same one the CLI checks a paste against (see
+ * `@baby-panda/utils`): the request's image budget and the per-image cap
+ * are one number, so a single image may not carry more than the whole
+ * request's image budget and the two ends of the paste path cannot drift
+ * apart.
  */
-export const MAX_IMAGE_REQUEST_BYTES = 19_660_800;
+export const MAX_IMAGE_REQUEST_BYTES = MAX_IMAGE_DATA_URL_BYTES;
 
 /** Text that stands in for an image part that fell outside the budget. */
 function omittedImagePlaceholder(maxImages: number): string {
