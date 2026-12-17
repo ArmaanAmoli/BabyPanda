@@ -35,7 +35,7 @@ import {
   type RawReplyChunkFromLLM,
 } from '@/packages/agent/utils/extractFromRawLLMRes';
 import { cleanMessages, normalizeToolCalls } from './utils/cleanMessages';
-import { persistPastedImages } from './utils/pastedImages';
+import { persistPastedImages, sessionImagesDir, IMAGE_ROOT } from './utils/pastedImages';
 import { compaction } from '@agent/memory/services/compaction';
 import { projectDir, memoryFile, ensureExistanceOfRequiredFolders } from '@agent/memory/constants';
 import { readFromMemory } from '@agent/memory/utils/memory';
@@ -122,10 +122,11 @@ export class BabyPandaAgent extends EventEmitter {
   private cwd = cwd;
   public projectDirectoryName = '';
   /**
-   * Where pasted images are written. Defaults to the project's directory
-   * under `~/.babypanda`; public so tests can pin it to a temporary folder.
+   * Root of the per-session image tree. The images land in
+   * `<imageRoot>/<project>/<session>/`; the default is the temp folder, and
+   * it is public so tests can pin it to a temporary folder.
    */
-  public imageRoot = projectDir;
+  public imageRoot = IMAGE_ROOT;
   protected contextWindow: number = 0;
   public contextWindowUsed: number = 0;
   protected systemInstructions: SystemMessage;
@@ -671,7 +672,12 @@ export class BabyPandaAgent extends EventEmitter {
             // budget, and only a file on disk can be fetched back with
             // view_image when an image does not fit. The write also runs the
             // image through the same checks a view_image result gets.
-            const { message, errors } = await persistPastedImages(msg, this.imageRoot);
+            const imagesDir = sessionImagesDir(
+              this.projectDirectoryName,
+              this.sessionId,
+              this.imageRoot,
+            );
+            const { message, errors } = await persistPastedImages(msg, imagesDir);
             for (const error of errors) {
               this.emit(ContentType.error, `\n[${error}]\n`);
             }

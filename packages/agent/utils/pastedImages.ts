@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { type ImageContentPart, type MultiModalContent, type UserMessage } from '@baby-panda/types';
 import { assertImageWithinLimits } from '../tools/viewImage';
@@ -14,15 +15,29 @@ import { assertImageWithinLimits } from '../tools/viewImage';
  * request names that file, so the model can fetch the image with
  * `view_image` whenever it wants it.
  *
- * The files live in the project's `assets` folder, beside that project's
- * MEMORY.md: a pasted image is a conversation artifact, not a project file,
- * and must not show up in the user's git status. Each file is named after
- * the hash of its content, so the same image pasted twice is stored once.
+ * The files live in the temp folder, one folder per project and per session:
+ * a pasted image is a conversation artifact, not a project file, so it must
+ * not show up in the user's git status -- and it must not pile up in the
+ * home folder either. The OS owns the temp folder and its cleanup, so a
+ * whole session's images go away together. Each file is named after the
+ * hash of its content, so the same image pasted twice is stored once.
  */
 
-/** Folder holding the images pasted into this project. */
-export function assetsDir(imagesRoot: string): string {
-  return path.join(imagesRoot, 'assets');
+/**
+ * Root of the per-session image tree.
+ *
+ * `/tmp/.babypanda/<project-name>/<session-id>/` on a typical machine; the
+ * temp folder is whatever the OS says it is.
+ */
+export const IMAGE_ROOT = path.join(os.tmpdir(), '.babypanda');
+
+/** The folder holding the images pasted into one session of one project. */
+export function sessionImagesDir(
+  projectName: string,
+  sessionId: string,
+  root: string = IMAGE_ROOT,
+): string {
+  return path.join(root, projectName, sessionId);
 }
 
 /** Splits a base64 data URL into its media type and the bytes it carries. */
@@ -73,7 +88,7 @@ export interface PastedImages {
  */
 export async function persistPastedImages(
   message: UserMessage,
-  imagesRoot: string,
+  imagesDir: string,
 ): Promise<PastedImages> {
   if (typeof message.content === 'string') return { message, errors: [] };
 
@@ -86,7 +101,7 @@ export async function persistPastedImages(
       content.push(part);
       continue;
     }
-    content.push(await persistImagePart(part, imagesRoot, errors));
+    content.push(await persistImagePart(part, imagesDir, errors));
   }
   return { message: { ...message, content }, errors };
 }
@@ -109,7 +124,7 @@ export async function persistPastedImages(
  */
 async function persistImagePart(
   part: ImageContentPart,
-  imagesRoot: string,
+  imagesDir: string,
   errors: string[],
 ): Promise<MultiModalContent[number]> {
   let mime: string;
@@ -122,12 +137,11 @@ async function persistImagePart(
 
   let filePath: string;
   try {
-    const dir = assetsDir(imagesRoot);
-    await mkdir(dir, { recursive: true });
+    await mkdir(imagesDir, { recursive: true });
     // The name is derived from the content, so re-pasting the same image
     // reuses the same file instead of filling the directory with copies.
     const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
-    filePath = path.join(dir, `image-${hash}.${extensionFor(mime)}`);
+    filePath = path.join(imagesDir, `image-${hash}.${extensionFor(mime)}`);
     await writeFile(filePath, bytes);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -159,10 +173,14 @@ async function persistImagePart(
 function rejectImage(error: unknown, errors: string[], path?: string): MultiModalContent[number] {
   const reason = error instanceof Error ? error.message : String(error);
   errors.push(reason);
-  // The reason already names the file when there is one (the size check
-  // reports the path it checked), so the storage sentence is only added when
-  // the reason does not say it already.
+  // Two different stories: an image that could not be read was never
+  // written, so there is no file behind it; an image that was too large WAS
+  // written, and the reason already names the file it was checked at.
   const stored =
-    path !== undefined && !reason.includes(path) ? ` The image is stored at ${path}.` : '';
+    path === undefined
+      ? ' The image could not be read, so it was not stored.'
+      : reason.includes(path)
+        ? ''
+        : ` The image is stored at ${path}.`;
   return { type: 'text', text: `[image not sent with this request: ${reason}.${stored}]` };
 }

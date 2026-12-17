@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Role, type UserMessage } from '@baby-panda/types';
-import { assetsDir, persistPastedImages } from './pastedImages';
+import { persistPastedImages, sessionImagesDir } from './pastedImages';
 
 /** A 1x1 transparent PNG, small enough to stay under every cap. */
 const TINY_PNG_BASE64 =
@@ -13,6 +14,15 @@ const TINY_PNG = `data:image/png;base64,${TINY_PNG_BASE64}`;
 function tempRoot(): string {
   return mkdtempSync(join(tmpdir(), 'babypanda-pasted-'));
 }
+
+describe('sessionImagesDir', () => {
+  test('the images live in the temp folder, one folder per project and session', () => {
+    const dir = sessionImagesDir('home-me-my-project', 'session-42');
+    expect(dir).toBe(join(os.tmpdir(), '.babypanda', 'home-me-my-project', 'session-42'));
+    // The root is injectable so tests can pin it to a temporary folder.
+    expect(sessionImagesDir('p', 's', '/tmp/pinned')).toBe('/tmp/pinned/p/s');
+  });
+});
 
 describe('persistPastedImages', () => {
   test('a pasted image is written to disk and the part points at the file', async () => {
@@ -39,9 +49,10 @@ describe('persistPastedImages', () => {
       const image = parts[1]!;
       expect(image.type).toBe('image');
       expect(image.image).toBe(TINY_PNG);
-      // The path names a file under the project's assets folder.
-      expect(image.path).toMatch(/assets[/\\]image-[0-9a-f]{16}\.png$/);
-      expect(image.path!.startsWith(assetsDir(root))).toBe(true);
+      // The path names a file in the session's image folder, named after the
+      // hash of its content.
+      expect(image.path).toMatch(/image-[0-9a-f]{16}\.png$/);
+      expect(image.path!.startsWith(root)).toBe(true);
       // The file holds the pasted bytes, so view_image can read it back.
       expect(readFileSync(image.path!).equals(Buffer.from(TINY_PNG_BASE64, 'base64'))).toBe(true);
     } finally {
@@ -144,6 +155,26 @@ describe('persistPastedImages', () => {
       expect(parts[1]!.text).not.toContain('omitted');
       // ...and the small image was written and kept.
       expect(parts[2]!.path).toBeDefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('an image that cannot be read is held back and says it was not stored', async () => {
+    const root = tempRoot();
+    try {
+      const message: UserMessage = {
+        role: Role.user,
+        content: [{ type: 'image', image: 'not-a-data-url' }],
+      };
+
+      const { message: persisted, errors } = await persistPastedImages(message, root);
+
+      expect(errors).toHaveLength(1);
+      const parts = persisted.content as { type: string; text?: string }[];
+      expect(parts[0]!.type).toBe('text');
+      expect(parts[0]!.text).toContain('not sent with this request');
+      expect(parts[0]!.text).toContain('could not be read, so it was not stored');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
