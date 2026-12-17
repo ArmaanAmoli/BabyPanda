@@ -21,6 +21,18 @@ describe('MultiModalContentSchema', () => {
   test('rejects parts with an unknown type', () => {
     expect(() => MultiModalContentSchema.parse([{ type: 'video', url: 'x' }])).toThrow();
   });
+
+  test('an image part may carry the file it lives in', () => {
+    const withPath = [
+      { type: 'image' as const, image: 'data:image/png;base64,AAA=', path: '/tmp/a.png' },
+    ];
+    expect(MultiModalContentSchema.parse(withPath)).toEqual(withPath);
+  });
+
+  test('the file behind an image is optional', () => {
+    const withoutPath = [{ type: 'image' as const, image: 'data:image/png;base64,AAA=' }];
+    expect(MultiModalContentSchema.parse(withoutPath)).toEqual(withoutPath);
+  });
 });
 
 describe('UserMessageSchema', () => {
