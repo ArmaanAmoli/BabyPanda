@@ -53,7 +53,7 @@ const page: DocPage = {
     },
     {
       kind: 'p',
-      text: 'A `shell` call with `isAsync: true` returns straight away with a process id and the path of the log file the command writes its output to, instead of waiting for the command to finish. The agent keeps the function that stops the process in a map keyed by that id, so the model can only stop a command it started, by handing the id back to the `kill_shell` tool.',
+      text: 'A `shell` call with `isAsync: true` returns straight away with a process id and the path of the log file the command writes its output to, instead of waiting for the command to finish. The agent keeps the function that stops the process in a map keyed by that id, so the model can only stop a command it started, by handing the id back to the `kill_shell` tool. A background command has no timeout: it runs until it finishes or until `kill_shell` stops it.',
     },
     {
       kind: 'p',
