@@ -390,6 +390,7 @@ export const WsEventMessageSchema = z.discriminatedUnion('eventType', [
       model: z.string().optional(),
       reasoningEffort: z.enum(ReasoningEffort).optional(),
       apiKey: z.string().optional(),
+      bypassPermissions: z.boolean().optional(),
     }),
   }),
   BaseSchema.extend({

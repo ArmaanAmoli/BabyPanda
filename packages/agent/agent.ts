@@ -76,6 +76,7 @@ const cwd = process.cwd();
 export interface PermissionAwareAgent {
   setPermission(toolCallId: string, granted: boolean): void;
   setAllowAlwaysTrue(): void;
+  setBypassPermissions(enabled: boolean): void;
 }
 
 /**
@@ -158,6 +159,9 @@ export class BabyPandaAgent extends EventEmitter {
    * `shell` tools look them up here.
    */
   private readonly backgroundShellProcesses = new Map<string, BackgroundShellProcess>();
+  // Session-scoped and in-memory only, never persisted. Unlike alwaysAllowBash,
+  // this one is reversible via setBypassPermissions.
+  private bypassPermissions = false;
 
   instructions: string;
   model: string;
@@ -609,6 +613,9 @@ export class BabyPandaAgent extends EventEmitter {
   /** Registers a running subagent so permission decisions reach it too. */
   registerActiveSubAgent(subAgent: PermissionAwareAgent) {
     this.activeSubAgents.add(subAgent);
+    // Replay the current bypass state so a subagent registered while bypass
+    // is on starts with it on, before it does any work.
+    subAgent.setBypassPermissions(this.bypassPermissions);
   }
 
   /** Removes a subagent once its run is finished. */
@@ -654,11 +661,12 @@ export class BabyPandaAgent extends EventEmitter {
 
   /**
    * Permission channel for the executor: emits the request and waits for the
-   * user's decision (unless always-allow is on). Kept on the agent so the CLI
-   * keeps calling `setPermission` / `setAllowAlwaysTrue` unchanged.
+   * user's decision (unless always-allow or bypass mode is on). Kept on the
+   * agent so the CLI keeps calling `setPermission` / `setAllowAlwaysTrue`
+   * unchanged.
    */
   private async requestToolPermission(permission: UserPermission): Promise<boolean> {
-    if (this.alwaysAllowBash === true) {
+    if (this.alwaysAllowBash === true || this.bypassPermissions === true) {
       return true;
     }
     this.emit(ContentType.permission, permission);
@@ -1303,6 +1311,7 @@ export class BabyPandaAgent extends EventEmitter {
       reasoningEfforts: Models[this.provider].models[this.model]?.reasoningEfforts ?? [
         ReasoningEffort.none,
       ],
+      bypassPermissions: this.bypassPermissions,
     };
   }
 
@@ -1314,6 +1323,26 @@ export class BabyPandaAgent extends EventEmitter {
     this.permissionWaiters.clear();
     for (const subAgent of this.activeSubAgents) {
       subAgent.setAllowAlwaysTrue();
+    }
+  }
+
+  /**
+   * Reversible counterpart to `setAllowAlwaysTrue`: while on, shell
+   * permission requests resolve as granted without prompting. Enabling
+   * resolves every pending waiter as granted (like Always Allow) and
+   * propagates to the active subagents; disabling leaves any pending
+   * waiters alone and simply restores prompting for new requests.
+   */
+  setBypassPermissions(enabled: boolean) {
+    this.bypassPermissions = enabled;
+    if (enabled) {
+      for (const resolve of this.permissionWaiters.values()) {
+        resolve(true);
+      }
+      this.permissionWaiters.clear();
+    }
+    for (const subAgent of this.activeSubAgents) {
+      subAgent.setBypassPermissions(enabled);
     }
   }
 }

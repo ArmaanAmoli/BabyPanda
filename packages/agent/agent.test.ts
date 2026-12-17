@@ -1901,3 +1901,160 @@ describe('background shell', () => {
     }
   });
 });
+
+describe('shell permission bypass', () => {
+  type RequestToolPermission = (permission: UserPermission) => Promise<boolean>;
+  const requestToolPermission = (agent: InstanceType<typeof BabyPandaAgent>): RequestToolPermission =>
+    (
+      agent as unknown as { requestToolPermission: RequestToolPermission }
+    ).requestToolPermission.bind(agent);
+
+  const permissionRequest = (toolCallId: string): UserPermission => ({
+    toolCallId,
+    permission: false,
+    content: 'echo hi',
+  });
+
+  const waiterCount = (agent: InstanceType<typeof BabyPandaAgent>) =>
+    (agent as unknown as { permissionWaiters: Map<string, unknown> }).permissionWaiters.size;
+
+  const createSubAgentDouble = () => ({
+    setPermission: mock(() => {}),
+    setAllowAlwaysTrue: mock(() => {}),
+    setBypassPermissions: mock(() => {}),
+  });
+
+  const newAgent = (sessionId: string): InstanceType<typeof BabyPandaAgent> =>
+    new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      sessionId,
+    );
+
+  test('prompts by default: emits a permission event and waits', async () => {
+    const agent = newAgent('test-session-bypass-default');
+    const emitted: UserPermission[] = [];
+    agent.on(ContentType.permission, (permission: UserPermission) => emitted.push(permission));
+
+    const promise = requestToolPermission(agent)(permissionRequest('call-default'));
+
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]?.toolCallId).toBe('call-default');
+    expect(waiterCount(agent)).toBe(1);
+
+    agent.setPermission('call-default', true);
+    await expect(promise).resolves.toBe(true);
+    expect(waiterCount(agent)).toBe(0);
+  });
+
+  test('bypass on resolves immediately without emitting a permission event', async () => {
+    const agent = newAgent('test-session-bypass-on');
+    agent.setBypassPermissions(true);
+    let emitted = false;
+    agent.on(ContentType.permission, () => {
+      emitted = true;
+    });
+
+    await expect(requestToolPermission(agent)(permissionRequest('call-bypass'))).resolves.toBe(
+      true,
+    );
+    expect(emitted).toBe(false);
+    expect(waiterCount(agent)).toBe(0);
+  });
+
+  test('enabling bypass resolves an already-pending waiter as granted', async () => {
+    const agent = newAgent('test-session-bypass-enable');
+    const promise = requestToolPermission(agent)(permissionRequest('call-pending'));
+    expect(waiterCount(agent)).toBe(1);
+
+    agent.setBypassPermissions(true);
+
+    await expect(promise).resolves.toBe(true);
+    expect(waiterCount(agent)).toBe(0);
+  });
+
+  test('disabling bypass restores prompting and leaves pending waiters alone', async () => {
+    const agent = newAgent('test-session-bypass-off');
+    agent.setBypassPermissions(true);
+    agent.setBypassPermissions(false);
+
+    let emitted: UserPermission | undefined;
+    agent.on(ContentType.permission, (permission: UserPermission) => {
+      emitted = permission;
+    });
+    const promise = requestToolPermission(agent)(permissionRequest('call-off'));
+
+    expect(emitted?.toolCallId).toBe('call-off');
+    // Toggling off must not resolve a pending waiter on its own.
+    agent.setBypassPermissions(false);
+    const settled = await Promise.race([
+      promise.then(() => 'resolved' as const),
+      Promise.resolve('pending' as const),
+    ]);
+    expect(settled).toBe('pending');
+
+    agent.setPermission('call-off', false);
+    await expect(promise).resolves.toBe(false);
+  });
+
+  test('propagating enable then disable reaches every active subagent', () => {
+    const agent = newAgent('test-session-bypass-propagation');
+    const subAgent = createSubAgentDouble();
+    agent.registerActiveSubAgent(subAgent);
+    // Registering while off replays the current (false) state.
+    expect(subAgent.setBypassPermissions).toHaveBeenLastCalledWith(false);
+
+    agent.setBypassPermissions(true);
+    expect(subAgent.setBypassPermissions).toHaveBeenLastCalledWith(true);
+
+    agent.setBypassPermissions(false);
+    expect(subAgent.setBypassPermissions).toHaveBeenLastCalledWith(false);
+  });
+
+  test('a subagent registered after bypass was enabled immediately inherits it', () => {
+    const agent = newAgent('test-session-bypass-late-register');
+    agent.setBypassPermissions(true);
+
+    const subAgent = createSubAgentDouble();
+    agent.registerActiveSubAgent(subAgent);
+
+    expect(subAgent.setBypassPermissions).toHaveBeenCalledTimes(1);
+    expect(subAgent.setBypassPermissions).toHaveBeenCalledWith(true);
+  });
+
+  test('a subagent registered while bypass is off inherits false', () => {
+    const agent = newAgent('test-session-bypass-register-off');
+    const subAgent = createSubAgentDouble();
+    agent.registerActiveSubAgent(subAgent);
+    expect(subAgent.setBypassPermissions).toHaveBeenCalledWith(false);
+  });
+
+  test('getModelState reflects the bypass toggle', () => {
+    const agent = newAgent('test-session-bypass-model-state');
+    expect(agent.getModelState().bypassPermissions).toBe(false);
+
+    agent.setBypassPermissions(true);
+    expect(agent.getModelState().bypassPermissions).toBe(true);
+
+    agent.setBypassPermissions(false);
+    expect(agent.getModelState().bypassPermissions).toBe(false);
+  });
+
+  test('always allow still suppresses prompts and stays separate from bypass', async () => {
+    const agent = newAgent('test-session-always-allow');
+    let emitted = false;
+    agent.on(ContentType.permission, () => {
+      emitted = true;
+    });
+
+    // Toggling bypass off must not weaken a previous Always Allow.
+    agent.setBypassPermissions(true);
+    agent.setBypassPermissions(false);
+    agent.setAllowAlwaysTrue();
+
+    await expect(requestToolPermission(agent)(permissionRequest('call-always'))).resolves.toBe(
+      true,
+    );
+    expect(emitted).toBe(false);
+    expect(agent.getModelState().bypassPermissions).toBe(false);
+  });
+});
