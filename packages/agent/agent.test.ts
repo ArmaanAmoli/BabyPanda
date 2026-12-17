@@ -1891,6 +1891,9 @@ describe('background shell', () => {
       expect(result.success).toBe(false);
       expect(result.content).toContain('No background shell process');
       expect(result.content).toContain('not-a-real-process');
+      // The error says how to start a command, so a model that filled the
+      // process id in with a made-up value recovers in one step.
+      expect(result.content).toContain('Leave the process id out to start a new command');
       // There is nothing to approve: the process does not exist.
       expect(permissions).toHaveLength(0);
     } finally {

@@ -623,7 +623,9 @@ export class ToolExecutor {
   ): Promise<void> {
     const target = this.parent.getBackgroundShellProcess(processId);
     if (target === undefined) {
-      const message = `No background shell process with id "${processId}" is known to this session. It may have already exited.`;
+      // Say how to start a command, so a model that filled the id in with a
+      // made-up value recovers in one step instead of trying another one.
+      const message = `No background shell process with the id "${processId}" is known to this session. It may have already exited. Leave the process id out to start a new command instead.`;
       await this.onToolResult({ call, content: message, success: false, error: message });
       return;
     }
