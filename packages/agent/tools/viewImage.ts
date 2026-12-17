@@ -16,6 +16,17 @@ function estimateDecodedBytes(dataUrl: string): number {
 }
 
 /**
+ * Absolute path of an image file.
+ *
+ * The request and the tool have to agree on which file an image lives in:
+ * the placeholder that replaces an image the request could not carry names
+ * this path, and `view_image` reads it back.
+ */
+export function resolveImagePath(path: string): string {
+  return resolve(path);
+}
+
+/**
  * The limits every image in a request is held to.
  *
  * `label` names the image in the error message (the file it came from).
@@ -58,7 +69,7 @@ export async function imagePathToURL(
   path: string,
   maxWireBytes: number = MAX_IMAGE_REQUEST_BYTES,
 ): Promise<string> {
-  const resolved = resolve(path);
+  const resolved = resolveImagePath(path);
 
   let size: number;
   try {
