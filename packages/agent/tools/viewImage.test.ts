@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
-import { imagePathToURL } from './viewImage';
+import { assertImageWithinLimits, imagePathToURL } from './viewImage';
 
 /** 1x1 transparent PNG, 70 bytes — small enough to stay under every cap. */
 const TINY_PNG_BASE64 =
@@ -44,5 +44,30 @@ describe('imagePathToURL', () => {
   test('the injected budget sizes the guard only, not the 20 MB raw cap', async () => {
     const dataUrl = await imagePathToURL(imagePath, 1024);
     expect(dataUrl.length).toBeLessThanOrEqual(1024);
+  });
+});
+
+describe('assertImageWithinLimits', () => {
+  test('a data URL inside the budget passes', () => {
+    expect(() =>
+      assertImageWithinLimits('data:image/png;base64,AAA=', 'ok.png', 1024),
+    ).not.toThrow();
+  });
+
+  test('a data URL past the budget is refused with its size and the limit', () => {
+    const error = (() => {
+      try {
+        assertImageWithinLimits('x'.repeat(200), 'big.png', 100);
+        return null;
+      } catch (e: unknown) {
+        return e;
+      }
+    })();
+    expect(error).toBeInstanceOf(Error);
+    const message = (error as Error).message;
+    expect(message).toContain('too large to send');
+    expect(message).toContain('big.png');
+    expect(message).toContain('200 base64 data URL bytes');
+    expect(message).toContain('the limit is 100 bytes');
   });
 });
