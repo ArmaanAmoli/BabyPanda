@@ -28,23 +28,23 @@ describe('UserMessageSchema', () => {
     expect(UserMessageSchema.parse({ role: Role.user, content: 'plain' })).toEqual({
       role: Role.user,
       content: 'plain',
-      isToolResult: false,
+      isInjected: false,
     });
     expect(UserMessageSchema.parse({ role: Role.user, content: PARTS })).toEqual({
       role: Role.user,
       content: PARTS,
-      isToolResult: false,
+      isInjected: false,
     });
   });
 
-  test('isToolResult defaults to false for rows written before the flag existed', () => {
-    expect(UserMessageSchema.parse({ role: Role.user, content: 'old' }).isToolResult).toBe(false);
+  test('isInjected defaults to false for rows written before the flag existed', () => {
+    expect(UserMessageSchema.parse({ role: Role.user, content: 'old' }).isInjected).toBe(false);
     // And an explicit false round-trips unchanged.
     expect(
-      UserMessageSchema.parse({ role: Role.user, content: 'x', isToolResult: false }).isToolResult,
+      UserMessageSchema.parse({ role: Role.user, content: 'x', isInjected: false }).isInjected,
     ).toBe(false);
     expect(
-      UserMessageSchema.parse({ role: Role.user, content: 'x', isToolResult: true }).isToolResult,
+      UserMessageSchema.parse({ role: Role.user, content: 'x', isInjected: true }).isInjected,
     ).toBe(true);
   });
 });

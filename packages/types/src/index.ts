@@ -161,7 +161,7 @@ export const UserMessageSchema = z.object({
    * the flag existed still parse to `false`, so the CLI can render real user
    * messages only.
    */
-  isToolResult: z.boolean().default(false).optional(),
+  isInjected: z.boolean().default(false).optional(),
 });
 
 export type UserMessage = z.infer<typeof UserMessageSchema>;

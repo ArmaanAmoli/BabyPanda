@@ -1,4 +1,4 @@
-# ADR 0001: `isToolResult` flag on user-role messages
+# ADR 0001: `isInjected` flag on user-role messages
 
 - **Status:** Accepted
 - **Date:** 2026-12-05 (introduced in `038328e`)
@@ -15,7 +15,7 @@ tool builds a user message carrying the image parts:
 // packages/agent/tools/executor.ts (executeViewImage)
 const imageMessage: UserMessage = {
   role: Role.user,
-  isToolResult: true,
+  isInjected: true,
   content: [
     { type: 'text', text: `[view_image] ${parsed.data.path}` },
     { type: 'image', image: dataUrl },
@@ -34,19 +34,19 @@ Mark tool-injected user-role messages with an optional boolean flag on
 
 ```ts
 // packages/types/src/index.ts (UserMessageSchema)
-isToolResult: z.boolean().default(false).optional(),
+isInjected: z.boolean().default(false).optional(),
 ```
 
 The flag has three consumers, each handling the message differently:
 
 1. **CLI rendering** (`packages/cli/src/services/requests.ts`): rows with
-   `isToolResult === true` are skipped — no user bubble. The user only sees the
+   `isInjected === true` are skipped — no user bubble. The user only sees the
    `view_image` tool-call bullet ("Image loaded: …").
 2. **Provider payload** (`packages/agent/utils/cleanMessages.ts`): the flag is
    destructured away before the message is sent to the provider. The model
    receives the image content but never sees the flag. Tests guard this
    (`client.test.ts`, `agent.test.ts`): the serialized request body must not
-   contain `isToolResult`.
+   contain `isInjected`.
 3. **Database**: the flag is persisted in the message row, so history reload
    can distinguish tool-injected rows from real user input.
 
@@ -71,7 +71,7 @@ ordinary user messages — no migration needed.
   user, rendered as tool output, stripped before the wire. Backward compatible
   with pre-flag rows. The provider never sees CLI-internal metadata.
 - **Negative / cautions:**
-  - `isToolResult` is CLI-internal metadata living on a provider-facing type;
+  - `isInjected` is CLI-internal metadata living on a provider-facing type;
     any code path that serializes a `UserMessage` to the provider must strip it
     (currently guaranteed only by `toApiMessages` in `cleanMessages.ts`). The
     tests asserting the flag never reaches the wire are the safety net.
