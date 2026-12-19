@@ -47,13 +47,6 @@ mock.module('@baby-panda/db', () => ({
     return {};
   },
   getMessages: async () => [],
-  deleteMostRecentMessage: async (sessionId: string) => {
-    for (let index = persistedMessages.length - 1; index >= 0; index -= 1) {
-      if (persistedMessages[index]?.sessionId !== sessionId) continue;
-      return persistedMessages.splice(index, 1)[0];
-    }
-    return undefined;
-  },
   addProvider: async () => ({}),
   getProviders: async () => [],
   getSessions: async () => [],
@@ -282,154 +275,6 @@ describe('agent loop with a permanent request failure', () => {
   });
 });
 
-describe('NVIDIA content safety recovery', () => {
-  const rejection = () =>
-    new Response(
-      JSON.stringify({ error: { message: 'input rejected by content safety screening' } }),
-      {
-        status: 400,
-        headers: { 'content-type': 'application/json' },
-      },
-    );
-
-  test('deletes the rejected message, informs the user, and retries with an instruction', async () => {
-    persistedMessages.length = 0;
-    const requestBodies: { messages?: { role?: string; content?: unknown }[] }[] = [];
-    const server = Bun.serve({
-      port: 0,
-      fetch: async (request) => {
-        requestBodies.push(
-          (await request.json()) as { messages?: { role?: string; content?: unknown }[] },
-        );
-        if (requestBodies.length === 1) return rejection();
-        return new Response(
-          'data: {"choices":[{"delta":{"content":"Please provide a new request."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
-          { status: 200, headers: { 'content-type': 'text/event-stream' } },
-        );
-      },
-    });
-
-    try {
-      const agent = new BabyPandaAgent(
-        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
-        'test-session-content-safety-recovery',
-      );
-      const errors: string[] = [];
-      const contents: string[] = [];
-      let ended = false;
-      agent.on(ContentType.error, (chunk: string) => errors.push(chunk));
-      agent.on(ContentType.content, (chunk: string) => contents.push(chunk));
-      agent.on('end', () => {
-        ended = true;
-      });
-
-      await agent.message({ role: Role.user, content: 'the rejected input' });
-
-      expect(requestBodies).toHaveLength(2);
-      expect(JSON.stringify(requestBodies[0])).toContain('the rejected input');
-      expect(JSON.stringify(requestBodies[1])).not.toContain('the rejected input');
-      expect(JSON.stringify(requestBodies[1])).toContain(
-        'The previous message was rejected by NVIDIA content safety screening',
-      );
-      expect(errors.join('')).toContain('That message has been deleted');
-      expect(contents.join('')).toBe('Please provide a new request.');
-      expect(ended).toBe(true);
-
-      const sessionRows = persistedMessages.filter(
-        (message) => message.sessionId === 'test-session-content-safety-recovery',
-      );
-      expect(sessionRows.some((message) => message.content.includes('the rejected input'))).toBe(
-        false,
-      );
-      expect(
-        sessionRows.some((message) => message.content.includes('removed from the conversation')),
-      ).toBe(true);
-    } finally {
-      server.stop();
-    }
-  });
-
-  test('a successful response re-arms content safety recovery for a later rejection', async () => {
-    persistedMessages.length = 0;
-    let posts = 0;
-    const server = Bun.serve({
-      port: 0,
-      fetch: () => {
-        posts += 1;
-        if (posts === 1 || posts === 3) return rejection();
-        const finishReason = posts === 2 ? 'length' : 'stop';
-        return new Response(
-          `data: {"choices":[{"delta":{"content":"part ${posts}"},"finish_reason":"${finishReason}"}]}\n\ndata: [DONE]\n\n`,
-          { status: 200, headers: { 'content-type': 'text/event-stream' } },
-        );
-      },
-    });
-
-    try {
-      const agent = new BabyPandaAgent(
-        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
-        'test-session-content-safety-re-arm',
-      );
-      agent.on(ContentType.error, () => {});
-      let ended = false;
-      agent.on('end', () => {
-        ended = true;
-      });
-
-      await agent.message({ role: Role.user, content: 'the rejected input' });
-
-      expect(posts).toBe(4);
-      expect(ended).toBe(true);
-      const recoveryMessages = persistedMessages.filter(
-        (message) =>
-          message.sessionId === 'test-session-content-safety-re-arm' &&
-          message.content.includes('removed from the conversation'),
-      );
-      expect(recoveryMessages).toHaveLength(2);
-    } finally {
-      server.stop();
-    }
-  });
-
-  test('a second rejection ends the turn without deleting more history', async () => {
-    persistedMessages.length = 0;
-    let posts = 0;
-    const server = Bun.serve({
-      port: 0,
-      fetch: () => {
-        posts += 1;
-        return rejection();
-      },
-    });
-
-    try {
-      const agent = new BabyPandaAgent(
-        { url: `http://127.0.0.1:${server.port}/v1/chat/completions`, apikey: 'test-key' },
-        'test-session-content-safety-twice',
-      );
-      let ended = false;
-      agent.on(ContentType.error, () => {});
-      agent.on('end', () => {
-        ended = true;
-      });
-
-      await agent.message({ role: Role.user, content: 'the rejected input' });
-
-      expect(posts).toBe(2);
-      expect(ended).toBe(true);
-      const sessionRows = persistedMessages.filter(
-        (message) => message.sessionId === 'test-session-content-safety-twice',
-      );
-      // Only the original input was removed. The recovery instruction remains;
-      // no second deletion or unbounded retry loop is allowed.
-      expect(sessionRows).toHaveLength(1);
-      expect(sessionRows[0]?.content).toContain('removed from the conversation');
-    } finally {
-      server.stop();
-    }
-  });
-});
-
 describe('images and a model that cannot take them', () => {
   const IMAGE_MESSAGE = {
     role: Role.user as const,
@@ -556,7 +401,9 @@ describe('images and a model that cannot take them', () => {
     // the live context, so the assistant reply is appended to it afterwards.
     const sent = client.sentMessages as { content: unknown }[];
     const imageMessage = sent.find((message) => Array.isArray(message.content));
-    expect(imageMessage?.content).toEqual([{ type: 'image', image: 'data:image/png;base64,AAA=' }]);
+    expect(imageMessage?.content).toEqual([
+      { type: 'image', image: 'data:image/png;base64,AAA=', hash: expect.any(String) },
+    ]);
   });
 
   test('images already in history are omitted from the request, with a warning', async () => {
@@ -1246,9 +1093,9 @@ describe('view_image tool', () => {
       expect(requestBodies[0]!.tools?.some((tool) => tool.function?.name === 'view_image')).toBe(
         true,
       );
-      // The CLI-only isToolResult flag must never reach the provider.
+      // The CLI-only isInjected flag must never reach the provider.
       for (const body of requestBodies) {
-        expect(JSON.stringify(body)).not.toContain('isToolResult');
+        expect(JSON.stringify(body)).not.toContain('isInjected');
       }
 
       const second = requestBodies[1]!.messages ?? [];
@@ -1267,8 +1114,8 @@ describe('view_image tool', () => {
         image_url?: { url: string };
         text?: string;
       }[];
-      const imagePart = parts.find((part) => part.type === 'image_url');
-      expect(imagePart?.image_url?.url.startsWith('data:image/png;base64,')).toBe(true);
+      const imageUrlPart = parts.find((part) => part.type === 'image_url');
+      expect(imageUrlPart?.image_url?.url.startsWith('data:image/png;base64,')).toBe(true);
 
       // Persisted history keeps both the tool record and the image message.
       const persistedTool = persistedMessages.find(
@@ -1280,10 +1127,24 @@ describe('view_image tool', () => {
         tool_call_id: 'call-view-1',
       });
       const persistedImage = persistedMessages.find(
-        (message) =>
-          message.role === Role.user && message.content.includes('data:image/png;base64,'),
+        (message) => message.role === Role.user && message.content.includes('[view_image]'),
       );
       expect(persistedImage).toBeDefined();
+      const persistedImageRecord = JSON.parse(persistedImage!.content);
+      expect(persistedImageRecord.isInjected).toBe(true);
+      const imagePart = persistedImageRecord.content.find(
+        (part: { type: string }) => part.type === 'image',
+      );
+      // The DB row carries the blob hash, not the data URL.
+      expect(imagePart.hash).toBeDefined();
+      expect(imagePart.image).toBeUndefined();
+
+      // The image is tracked in the agent's image window so it counts toward the caps.
+      const images = (
+        agent as unknown as { imageWindow: { active: { hash: string; sequence: number }[] } }
+      ).imageWindow.active;
+      expect(images).toHaveLength(1);
+      expect(images[0]!.hash).toBe(imagePart.hash);
     } finally {
       server.stop();
       rmSync(dir, { recursive: true, force: true });
@@ -1325,7 +1186,7 @@ describe('view_image tool', () => {
       expect(record).toBeDefined();
       const parsed = JSON.parse(record!.content) as { content: string; success: boolean };
       expect(parsed.success).toBe(false);
-      expect(parsed.content).toContain('20 MB');
+      expect(parsed.content).toContain('per-image cap');
       // No image was injected into the history.
       expect(
         persistedMessages.some(
