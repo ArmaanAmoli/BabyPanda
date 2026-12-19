@@ -376,12 +376,12 @@ export const WsEventMessageSchema = z.discriminatedUnion('eventType', [
       role: z.enum(Role).exclude([Role.assistant, Role.skill]),
       content: z.string().or(MultiModalContentSchema),
     }),
-    BaseSchema.extend({
-      eventType: z.literal(WsEventTypeSchema.enum.message),
-      role: z.literal(Role.assistant),
-      contentType: z.enum(ContentType),
-      content: z.string(),
-    }),
+    // BaseSchema.extend({
+    //   eventType: z.literal(WsEventTypeSchema.enum.message),
+    //   role: z.literal(Role.assistant),
+    //   contentType: z.enum(ContentType),
+    //   content: z.string(),
+    // }),
   ]),
   BaseSchema.extend({
     eventType: z.literal(WsEventTypeSchema.enum.setting),

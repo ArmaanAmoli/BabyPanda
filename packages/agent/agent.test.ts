@@ -1980,7 +1980,9 @@ describe('background shell', () => {
 
 describe('shell permission bypass', () => {
   type RequestToolPermission = (permission: UserPermission) => Promise<boolean>;
-  const requestToolPermission = (agent: InstanceType<typeof BabyPandaAgent>): RequestToolPermission =>
+  const requestToolPermission = (
+    agent: InstanceType<typeof BabyPandaAgent>,
+  ): RequestToolPermission =>
     (
       agent as unknown as { requestToolPermission: RequestToolPermission }
     ).requestToolPermission.bind(agent);
