@@ -83,7 +83,9 @@ export function toProviderMessages(
     for (const part of message.content) {
       if (part.type === 'text') {
         parts.push({ type: 'text', text: part.text });
-      } else if (multimodal) {
+      } else if (multimodal && part.image) {
+        // A hash-only image part has no data URL yet (blob resolution is
+        // handled by a later work package); there is nothing to send here.
         parts.push({ type: 'image_url', image_url: { url: part.image } });
       }
       // else: an image part for a text-only model -- omitted, see above.

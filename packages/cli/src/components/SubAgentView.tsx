@@ -46,8 +46,8 @@ export function SubAgentView({
 					<Text> </Text>
 					<Text color={TEXT_WHITE}>{subagent.name}</Text>
 					<Text dimColor>
-			{` · ${subagent.purpose} · ${subagent.model} · ${subagent.reasoningEffort} · ${subagent.status}`}
-		</Text>
+						{` · ${subagent.purpose} · ${subagent.model} · ${subagent.reasoningEffort} · ${subagent.status}`}
+					</Text>
 				</Text>
 			</Box>
 			<TranscriptList

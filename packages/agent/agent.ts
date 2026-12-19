@@ -12,6 +12,7 @@ import type {
   WsToolResultEvent,
   ToolResultRecord,
   CompactionEventPayload,
+  MultiModalContent,
 } from '@baby-panda/types';
 import { ContentType, LogType, ReasoningEffort, ToolError, EXA_PROVIDER } from '@baby-panda/types';
 import { Role } from '@baby-panda/types';
@@ -26,7 +27,6 @@ import {
   createMessage,
   getMostRecentCompactionSummary,
   getWebApiKeys,
-  deleteMostRecentMessage,
   updateSession,
 } from '@baby-panda/db';
 import { Models, ProvidersEnum } from '@agent/config/models';
@@ -36,6 +36,7 @@ import {
   type RawReplyChunkFromLLM,
 } from '@/packages/agent/utils/extractFromRawLLMRes';
 import { cleanMessages, normalizeToolCalls } from './utils/cleanMessages';
+import { ImageWindow, type ImageWindowHost } from './imageWindow';
 import { compaction } from '@agent/memory/services/compaction';
 import { projectDir, memoryFile, ensureExistanceOfRequiredFolders } from '@agent/memory/constants';
 import { readFromMemory } from '@agent/memory/utils/memory';
@@ -47,6 +48,7 @@ import {
   readSkillBody,
   applySkillArguments,
   wrapSkillContent,
+  BlobStore,
 } from '@baby-panda/utils';
 import type { SkillEventPayload } from '@baby-panda/types';
 import { AgentToolCallSchema, type AgentToolCall } from './config/tools';
@@ -91,11 +93,17 @@ export interface BackgroundShellProcess {
   /** Writes to the running command's stdin. */
   write: (data: string) => boolean;
 }
-const CONTENT_SAFETY_REJECTION = 'input rejected by content safety screening';
-const CONTENT_SAFETY_RECOVERY_INSTRUCTION =
-  'The previous message was rejected by NVIDIA content safety screening and has been ' +
-  'removed from the conversation. Do not repeat or refer to its contents. Continue ' +
-  'with the most recent valid user request, or ask the user for a new request if none remains.';
+
+/**
+ * One user message dequeued in the agent loop: the hash-only form persisted
+ * to the DB, and the in-memory form that keeps data URLs for active images.
+ */
+interface QueuedUserMessage {
+  /** Persisted to the DB: image parts carry only the blob-store hash. */
+  stored: UserMessage;
+  /** Kept in memory: active images keep their data URL (plus the hash). */
+  live: UserMessage;
+}
 const WEB_TOOLS_UNAVAILABLE_INSTRUCTION =
   'Web search and web page fetching are unavailable: no Exa API key has been ' +
   'configured. Do not attempt to browse the web or claim to have searched it. ' +
@@ -119,10 +127,6 @@ function countImageParts(messages: MessagesArray): number {
   return count;
 }
 
-function isContentSafetyRejection(error: unknown): boolean {
-  return errorToString(error).toLowerCase().includes(CONTENT_SAFETY_REJECTION);
-}
-
 function parseToolArguments(raw: string): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -139,8 +143,31 @@ export class BabyPandaAgent extends EventEmitter {
   client: BabyPandaClient;
   private isRunning = false;
   private messageQueue: MessageQueueEvents[] = [];
-  private userMessageQueue: UserMessage[] = [];
+  private userMessageQueue: QueuedUserMessage[] = [];
   protected messages: MessagesArray = [];
+  /**
+   * The image window: which images are active, their data URLs, and the
+   * selection/displacement rules that keep them within the active model's
+   * caps. It reads the agent's message list and sequence maps through its
+   * host and rewrites image parts in place.
+   */
+  private readonly imageWindow: ImageWindow;
+  /**
+   * DB `sequence` of each in-memory message, keyed by the message object so
+   * the images array can locate the message carrying a given image.
+   */
+  private readonly messageSequence = new Map<object, number>();
+  /**
+   * In-memory message carrying each DB `sequence`, so the images array can
+   * locate a message from a sequence.
+   */
+  private readonly sequenceToMessage = new Map<number, MessagesArray[number]>();
+  /**
+   * Next DB `sequence` to assign. Kept in sync with the session's
+   * `messagesCount` so newly persisted messages match the DB numbering.
+   */
+  private nextSequence = 0;
+
   private readonly toolExecutor: ToolExecutor;
   private cwd = cwd;
   public projectDirectoryName = '';
@@ -219,6 +246,16 @@ export class BabyPandaAgent extends EventEmitter {
       requestPermission: (permission) => this.requestToolPermission(permission),
       onImageMessage: (message) => this.persistImageMessage(message),
     });
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const self = this;
+    const host: ImageWindowHost = {
+      get messages() { return self.messages; },
+      get model() { return self.model; },
+      get provider() { return self.provider; },
+      messageSequence: self.messageSequence,
+      sequenceToMessage: self.sequenceToMessage,
+    };
+    this.imageWindow = new ImageWindow(host);
   }
 
   public async init() {
@@ -230,7 +267,11 @@ export class BabyPandaAgent extends EventEmitter {
     // Reconnect the MCP servers this session had connected when it was last
     // closed, so a resumed session keeps its external tools.
     await this.restoreMcpConnections();
+    // Sequence numbers are stable DB keys: thread them onto in-memory
+    // messages so the images array can locate images by sequence.
+    this.nextSequence = (await getSession(this.sessionId))?.[0]?.messagesCount ?? 0;
     this.messages = await this.createContext();
+    await this.imageWindow.verify();
   }
 
   /**
@@ -437,7 +478,27 @@ export class BabyPandaAgent extends EventEmitter {
     const messageHistoryFromDb = await getMessages(this.sessionId, index);
     // Stored rows may miss `role` (or hold legacy tool-message content), so
     // every entry is normalized before the history is used for LLM requests.
-    return cleanMessages(messageHistoryFromDb);
+    const messages = cleanMessages(messageHistoryFromDb);
+    // Thread the stable DB sequence onto each in-memory message so the
+    // images array can locate messages by sequence, not array position.
+    for (let position = 0; position < messageHistoryFromDb.length; position += 1) {
+      const message = messages[position];
+      const row = messageHistoryFromDb[position];
+      if (!message || !row) continue;
+      this.messageSequence.set(message, row.sequence);
+      this.sequenceToMessage.set(row.sequence, message);
+    }
+    return messages;
+  }
+
+  /**
+   * Persists one message row and returns the stable DB `sequence` it was
+   * assigned. Every createMessage call site goes through here so the
+   * in-memory sequence counter stays in sync with the session's messagesCount.
+   */
+  private async persistMessage(content: string, role: Role): Promise<number> {
+    await createMessage(this.sessionId, content, role);
+    return this.nextSequence++;
   }
 
   private async createContext(): Promise<MessagesArray> {
@@ -642,7 +703,7 @@ export class BabyPandaAgent extends EventEmitter {
       ...(stats !== undefined ? { stats } : {}),
       ...(pages !== undefined ? { pages } : {}),
     };
-    await createMessage(this.sessionId, JSON.stringify(record), Role.tool);
+    await this.persistMessage(JSON.stringify(record), Role.tool);
     this.messages.push(record);
     const event: WsToolResultEvent = {
       id: call.id,
@@ -678,42 +739,56 @@ export class BabyPandaAgent extends EventEmitter {
    * appends it after the batch's tool messages, because tool results must
    * directly follow the assistant message that called them (images ride on
    * user messages in the chat-completions tool role).
+   *
+   * The image goes through the blob store just like a pasted image: the DB
+   * row carries `{type:'image', hash}` (no data URL), the in-memory copy
+   * keeps the data URL, and the image is tracked in the `images` array so it
+   * counts toward the caps and can itself be displaced.
    */
   private async persistImageMessage(message: UserMessage) {
-    await createMessage(this.sessionId, JSON.stringify(message), Role.user);
-    this.messages.push(message);
+    // view_image results go through the same model-capability boundary as
+    // pasted images: a text-only model must not have image parts persisted.
+    if (countImageParts([message]) > 0 && !this.modelSupportsImages()) {
+      return;
+    }
+    const storedContent: MultiModalContent = [];
+    const liveContent: MultiModalContent = [];
+    if (Array.isArray(message.content)) {
+      for (const part of message.content) {
+        if (part.type === 'image' && typeof part.image === 'string') {
+          const blob = BlobStore.dataUrlToBlob(part.image);
+          const hash = await BlobStore.store(blob);
+          storedContent.push({ type: 'image', hash });
+          liveContent.push({ type: 'image', image: part.image, hash });
+        } else {
+          storedContent.push(part);
+          liveContent.push(part);
+        }
+      }
+    }
+    const stored: UserMessage = { ...message, isInjected: true, content: storedContent };
+    const live: UserMessage = { ...message, isInjected: true, content: liveContent };
+    const sequence = await this.persistMessage(JSON.stringify(stored), Role.user);
+    this.messageSequence.set(live, sequence);
+    this.sequenceToMessage.set(sequence, live);
+    this.messages.push(live);
+    const newBatch: Array<{ hash: string; sequence: number; dataUrl: string }> = [];
+    if (Array.isArray(live.content)) {
+      for (const part of live.content) {
+        if (
+          part.type === 'image' &&
+          typeof part.hash === 'string' &&
+          typeof part.image === 'string'
+        ) {
+          newBatch.push({ hash: part.hash, sequence, dataUrl: part.image });
+        }
+      }
+    }
+    await this.imageWindow.admit(newBatch);
   }
 
   private llmRawReplyIsEmpty(reply: RawReplyChunkFromLLM) {
     return reply.content === '' && reply.reasoning_content === '' && reply.tool_calls.length === 0;
-  }
-
-  /**
-   * Removes the message NVIDIA rejected from both history stores and replaces
-   * it with an instruction that lets the model continue without resending the
-   * rejected content. The caller permits this at most once per turn.
-   */
-  private async recoverFromContentSafetyRejection(): Promise<boolean> {
-    const rejectedMessage = this.messages.at(-1);
-    if (!rejectedMessage || rejectedMessage.role === Role.system) return false;
-
-    const deletedMessage = await deleteMostRecentMessage(this.sessionId);
-    if (!deletedMessage) return false;
-    // Rebuild from the database instead of popping by position. Ephemeral
-    // messages such as "Continue" can sit after the rejected persisted row,
-    // and transformed tool rows need not match the stored JSON byte-for-byte.
-    this.messages = await this.createContext();
-    const recoveryMessage: UserMessage = {
-      role: Role.user,
-      content: CONTENT_SAFETY_RECOVERY_INSTRUCTION,
-    };
-    await createMessage(this.sessionId, JSON.stringify(recoveryMessage), Role.user);
-    this.messages.push(recoveryMessage);
-    this.emit(
-      ContentType.error,
-      '\n[NVIDIA content safety screening rejected the last message. That message has been deleted. Retrying with a recovery instruction.]\n',
-    );
-    return true;
   }
 
   /**
@@ -742,7 +817,6 @@ export class BabyPandaAgent extends EventEmitter {
     let retryAttempts = 0;
     let injectContinuePrompt: boolean = false;
     let lastIterationError: string | null = null;
-    let contentSafetyRecoveryAttempted = false;
     while (true) {
       let errorInThisIteration = false;
       if (isRetrying && retryAttempts >= MAX_REQUEST_RETRY) {
@@ -763,11 +837,26 @@ export class BabyPandaAgent extends EventEmitter {
         // userInput !== MessageQueueEvents.answerMessageBreakPreventer
       ) {
         if (this.userMessageQueue.length >= 1) {
+          const newBatch: Array<{ hash: string; sequence: number; dataUrl: string }> = [];
           for (const msg of this.userMessageQueue) {
-            await createMessage(this.sessionId, JSON.stringify(msg) ?? '', Role.user);
-            this.messages.push(msg);
+            const sequence = await this.persistMessage(JSON.stringify(msg.stored), Role.user);
+            this.messageSequence.set(msg.live, sequence);
+            this.sequenceToMessage.set(sequence, msg.live);
+            this.messages.push(msg.live);
+            if (Array.isArray(msg.live.content)) {
+              for (const part of msg.live.content) {
+                if (
+                  part.type === 'image' &&
+                  typeof part.hash === 'string' &&
+                  typeof part.image === 'string'
+                ) {
+                  newBatch.push({ hash: part.hash, sequence, dataUrl: part.image });
+                }
+              }
+            }
           }
           this.userMessageQueue.length = 0;
+          await this.imageWindow.admit(newBatch);
           // this.messageQueue.push(MessageQueueEvents.answerMessageBreakPreventer);
         }
       }
@@ -789,9 +878,14 @@ export class BabyPandaAgent extends EventEmitter {
               // tool_calls: [],
             };
 
-            await createMessage(this.sessionId, JSON.stringify(compactionMessage), Role.compaction);
+            await this.persistMessage(JSON.stringify(compactionMessage), Role.compaction);
             this.messages.length = 0;
             this.messages.push(...(await this.createContext()));
+            // The context was rebuilt from the database, so the image window
+            // must be re-derived from the new message list: images that were
+            // compacted away drop out, and the survivors are re-materialized
+            // and re-capped. (Blobs stay on disk either way.)
+            await this.imageWindow.verify();
             this.contextWindowUsed = 0;
           }
           continue;
@@ -860,34 +954,6 @@ export class BabyPandaAgent extends EventEmitter {
           response.error,
         );
         lastIterationError = errorToString(response.error);
-        if (isContentSafetyRejection(response.error)) {
-          if (!contentSafetyRecoveryAttempted) {
-            contentSafetyRecoveryAttempted = true;
-            try {
-              if (await this.recoverFromContentSafetyRejection()) {
-                isRetrying = false;
-                retryAttempts = 0;
-                continue;
-              }
-            } catch (err) {
-              await logError(
-                LogType.agent,
-                this.projectDirectoryName,
-                this.sessionId,
-                'content safety recovery failed',
-                err,
-              );
-              this.failTurn(`content safety recovery failed: ${errorToString(err)}`);
-              break;
-            }
-          }
-          // A second rejection means the remaining context is also unusable.
-          // Never keep deleting history in the hope that a later retry works.
-          this.failTurn(`request failed: ${lastIterationError}`);
-          isRetrying = false;
-          retryAttempts = 0;
-          break;
-        }
         // A deterministic failure -- the request could not even be built, e.g.
         // an image sent to a text-only model -- is reported straight away.
         // Retrying it reproduces the identical error, so spending the retry
@@ -999,7 +1065,7 @@ export class BabyPandaAgent extends EventEmitter {
             reasoning_content: fullReply.reasoning_content,
             tool_calls: normalizeToolCalls(fullReply.tool_calls),
           };
-          await createMessage(this.sessionId, JSON.stringify(assistantMessage), Role.assistant);
+          await this.persistMessage(JSON.stringify(assistantMessage), Role.assistant);
           this.messages.push(assistantMessage);
 
           if (toolCall) {
@@ -1019,7 +1085,7 @@ export class BabyPandaAgent extends EventEmitter {
                     role: Role.tool,
                     content: errorMessage,
                   };
-                  createMessage(this.sessionId, JSON.stringify(toolErrorMessage), Role.tool);
+                  void this.persistMessage(JSON.stringify(toolErrorMessage), Role.tool);
                   this.messages.push(toolErrorMessage);
                   throw new ToolError(errorMessage);
                 }
@@ -1135,7 +1201,6 @@ export class BabyPandaAgent extends EventEmitter {
       if (!errorInThisIteration) {
         isRetrying = false;
         retryAttempts = 0;
-        contentSafetyRecoveryAttempted = false;
       }
       // only abort if userMessage queue is empty
       if (this.userMessageQueue.length === 0 && toBreak) {
@@ -1181,7 +1246,28 @@ export class BabyPandaAgent extends EventEmitter {
       }
       return;
     }
-    this.userMessageQueue.push(msg);
+    // Intake: convert inline images to content-addressed blobs so the DB never
+    // holds a data URL. The in-memory copy keeps the data URL for active images.
+    let stored: UserMessage = msg;
+    let live: UserMessage = msg;
+    if (Array.isArray(msg.content)) {
+      const storedContent: MultiModalContent = [];
+      const liveContent: MultiModalContent = [];
+      for (const part of msg.content) {
+        if (part.type === 'image' && typeof part.image === 'string') {
+          const blob = BlobStore.dataUrlToBlob(part.image);
+          const hash = await BlobStore.store(blob);
+          storedContent.push({ type: 'image', hash });
+          liveContent.push({ type: 'image', image: part.image, hash });
+        } else {
+          storedContent.push(part);
+          liveContent.push(part);
+        }
+      }
+      stored = { role: Role.user, content: storedContent };
+      live = { role: Role.user, content: liveContent, isInjected: msg.isInjected };
+    }
+    this.userMessageQueue.push({ stored, live });
     if (this.isRunning) {
       return;
     } else {
@@ -1209,7 +1295,7 @@ export class BabyPandaAgent extends EventEmitter {
       const { content } = applySkillArguments(body, skill.arguments ?? [], args ?? '');
       const wrapped = wrapSkillContent(skill.name, content);
       const stored: SkillMessage = { role: Role.user, name: skill.name, content: wrapped };
-      await createMessage(this.sessionId, JSON.stringify(stored), Role.skill);
+      await this.persistMessage(JSON.stringify(stored), Role.skill);
       this.messages.push({ role: Role.user, content: wrapped });
       const payload: SkillEventPayload = { name: skill.name, ok: true };
       this.emit('skill', payload);
@@ -1235,6 +1321,7 @@ export class BabyPandaAgent extends EventEmitter {
     if (!modelDetails) {
       throw new Error(`Unknown model "${model}" for provider "${provider}"`);
     }
+    const previousMaxImages = Models[this.provider].models[this.model]?.maxImages ?? 4;
     this.model = model;
     this.provider = provider;
     this.contextWindow = modelDetails.contextLength;
@@ -1242,6 +1329,12 @@ export class BabyPandaAgent extends EventEmitter {
       this.reasoningEffort = modelDetails.reasoningEfforts[0] ?? ReasoningEffort.none;
     }
     await this.persistModelSettings();
+    // A model that allows fewer images can't keep the current window: re-run
+    // selection so excess images are displaced to placeholders right away.
+    const newMaxImages = modelDetails.maxImages ?? 4;
+    if (newMaxImages < previousMaxImages) {
+      await this.imageWindow.verify();
+    }
   }
 
   setReasoningEffort(reasoningEffort: ReasoningEffort) {

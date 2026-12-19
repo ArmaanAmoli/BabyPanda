@@ -88,12 +88,12 @@ describe('reloaded tool-call history', () => {
 	});
 });
 
-describe('tool-result user rows (isToolResult)', () => {
-	test('a user row flagged as a tool result is not rendered as a user bubble', () => {
+describe('tool-result user rows (isInjected)', () => {
+	test('a user row flagged as injected is not rendered as a user bubble', () => {
 		const rows = [
 			{
 				role: 'user',
-				isToolResult: true,
+				isInjected: true,
 				content: [
 					{type: 'text', text: '[view_image] /tmp/screenshot.png'},
 					{type: 'image', image: 'data:image/png;base64,AAA='},
@@ -113,7 +113,7 @@ describe('tool-result user rows (isToolResult)', () => {
 		expect(messages[0]!.content).toBe('what is in this image?');
 	});
 
-	test('rows written before the isToolResult flag existed still render', () => {
+	test('rows written before the isInjected flag existed still render', () => {
 		const messages = buildChatMessages([
 			{
 				role: 'user',

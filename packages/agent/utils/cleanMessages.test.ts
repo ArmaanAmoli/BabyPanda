@@ -62,15 +62,15 @@ describe('toApiMessages', () => {
     expect(api[0]).toEqual({ role: Role.user, content: '<skill>do it</skill>' });
   });
 
-  test('strips the CLI-only isToolResult flag from user messages', () => {
-    // isToolResult marks a user-role message that carries tool output (the
+  test('strips the CLI-only isInjected flag from user messages', () => {
+    // isInjected marks a user-role message that carries tool output (the
     // image attached by view_image). The provider has no such concept and
     // must never see it.
     const api = toApiMessages([
-      { role: Role.user, isToolResult: true, content: '<image parts omitted>' },
+      { role: Role.user, isInjected: true, content: '<image parts omitted>' },
     ]);
     expect(api[0]).toEqual({ role: Role.user, content: '<image parts omitted>' });
-    expect('isToolResult' in api[0]!).toBe(false);
+    expect('isInjected' in api[0]!).toBe(false);
   });
 
   test('keeps assistant and system messages intact', () => {
