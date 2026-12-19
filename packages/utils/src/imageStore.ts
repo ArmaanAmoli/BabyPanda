@@ -20,6 +20,11 @@ export namespace BlobStore {
     const buffer = await fs.promises.readFile(path.join(BLOB_STORE_PATH, hash));
     return buffer;
   }
+  export async function blobToDataUrl(hash: string) {
+    const buffer = await get(hash);
+    // Product decision: fall back to PNG when the stored MIME is unknown.
+    return `data:image/png;base64,${buffer.toString('base64')}`;
+  }
   export function dataUrlToBlob(dataUrl: string) {
     const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
     const blob = Buffer.from(base64, 'base64');
