@@ -4,6 +4,7 @@ import os from 'os';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'fs';
 import { Database } from 'bun:sqlite';
 import { migrations } from './migrations';
+import { migrateImageDataUrlsToBlobs as runImageDataMigration } from './imageMigration';
 import { getProjectName, logError } from '@baby-panda/utils';
 import { EXA_PROVIDER, LogType } from '@baby-panda/types';
 
@@ -118,19 +119,38 @@ export async function runMigrations(): Promise<void> {
 
   for (const migration of migrations) {
     if (applied.has(migration.name)) continue;
-    for (const statement of migration.statements) {
+    if (migration.run) {
+      // Data transforms (e.g. decoding data URLs into blob references) are
+      // not expressible as SQL statements. They run through the same
+      // tracking mechanism, so a failed transform is not recorded and is
+      // retried on the next startup.
       try {
-        db.run(statement);
+        await migration.run(db.$client);
       } catch (err) {
-        // Preserve support for partially migrated legacy databases, where a
-        // statement such as ALTER TABLE ADD column may already have run.
         void logError(
           LogType.db,
           getProjectName(),
           'migrations',
-          `Migration ${migration.name} statement failed (may already be applied)`,
+          `Migration ${migration.name} data transform failed`,
           err,
         );
+        throw err;
+      }
+    } else {
+      for (const statement of migration.statements) {
+        try {
+          db.run(statement);
+        } catch (err) {
+          // Preserve support for partially migrated legacy databases, where a
+          // statement such as ALTER TABLE ADD column may already have run.
+          void logError(
+            LogType.db,
+            getProjectName(),
+            'migrations',
+            `Migration ${migration.name} statement failed (may already be applied)`,
+            err,
+          );
+        }
       }
     }
     db.$client
@@ -141,3 +161,11 @@ export async function runMigrations(): Promise<void> {
 }
 
 export { db, dbFile };
+
+/**
+ * Zero-arg entry point used by tests (and callers that do not run the full
+ * migration loop): migrates image data URLs on the module database.
+ */
+export async function migrateImageDataUrlsToBlobs(): Promise<void> {
+  await runImageDataMigration(db.$client);
+}

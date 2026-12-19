@@ -4,7 +4,6 @@ import {
   createSession as createSessionMethod,
   createMessage as createMessageMethod,
   getMessages as getMessagesMethod,
-  deleteMostRecentMessage as deleteMostRecentMessageMethod,
   addProvider as addProviderMethod,
   getProviders as getProvidersMethod,
   getSessions as getSessionsMethod,
@@ -21,7 +20,7 @@ import {
   deleteSession as deleteSessionMethod,
   closeDatabase,
 } from './methods';
-import { runMigrations, syncWAL } from './index.db';
+import { runMigrations, syncWAL, migrateImageDataUrlsToBlobs } from './index.db';
 import { LogType } from '@baby-panda/types';
 
 function wrapWithSQLSafeExecutor<TArgs extends readonly unknown[], TResult>(
@@ -40,11 +39,10 @@ function wrapWithSQLSafeExecutor<TArgs extends readonly unknown[], TResult>(
   };
 }
 
-export { SQLSafeExecutor, runMigrations, syncWAL };
+export { SQLSafeExecutor, runMigrations, syncWAL, migrateImageDataUrlsToBlobs };
 export const createSession = wrapWithSQLSafeExecutor(createSessionMethod);
 export const createMessage = wrapWithSQLSafeExecutor(createMessageMethod);
 export const getMessages = wrapWithSQLSafeExecutor(getMessagesMethod);
-export const deleteMostRecentMessage = wrapWithSQLSafeExecutor(deleteMostRecentMessageMethod);
 export const addProvider = wrapWithSQLSafeExecutor(addProviderMethod);
 export const getProviders = wrapWithSQLSafeExecutor(getProvidersMethod);
 export const getSessions = wrapWithSQLSafeExecutor(getSessionsMethod);
