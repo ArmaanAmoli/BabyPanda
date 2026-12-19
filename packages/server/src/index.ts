@@ -67,7 +67,7 @@ app.post('/get-messages', async (c) => {
     const messages = await getMessages(body.sessionId);
     // compaction summaries are internal agent context; never sent to the CLI
     const chatMessages = messages.filter((message) => message.role !== Role.compaction);
-    const result = dbToAgentMessages(chatMessages);
+    const result = await dbToAgentMessages(chatMessages);
     const response = JSON.stringify(result);
     return new Response(response, { status: 200, statusText: 'OK' });
   } catch (err) {
