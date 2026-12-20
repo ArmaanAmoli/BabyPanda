@@ -11,9 +11,11 @@ import { LogType } from '@baby-panda/types';
 export const IMAGE_DATA_URLS_TO_BLOBS = '20261219000000_image_data_urls_to_blobs';
 
 /**
- * Converts every stored image part `{type: 'image', image: 'data:...'}` into
- * `{type: 'image', hash: '<sha256>'}`, writing the bytes to the blob store,
- * and renames the legacy `isToolResult` flag to `isInjected`.
+ * Converts stored image parts `{type: 'image', image: 'data:...'}` into
+ * `{type: 'image', hash: '<sha256>'}` for user-role rows only, writing the
+ * bytes to the blob store, and renames the legacy `isToolResult` flag to
+ * `isInjected`. Only user messages can carry images or the flag, so
+ * non-user rows are skipped at the database level (`WHERE role = 'user'`).
  *
  * Idempotent: parts that already carry a `hash` are skipped, rows whose
  * content is not a JSON user message are skipped, and a part that fails to
@@ -21,7 +23,7 @@ export const IMAGE_DATA_URLS_TO_BLOBS = '20261219000000_image_data_urls_to_blobs
  * continues instead of crashing startup.
  */
 export async function migrateImageDataUrlsToBlobs(client: Database): Promise<void> {
-  const rows = client.query(`SELECT id, content FROM message;`).all() as Array<{
+  const rows = client.query(`SELECT id, content FROM message WHERE role = 'user';`).all() as Array<{
     id: string;
     content: string;
   }>;

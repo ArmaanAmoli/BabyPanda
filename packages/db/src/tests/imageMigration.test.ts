@@ -139,4 +139,55 @@ describe('image data URL -> blob migration', () => {
     expect(result.untouched).toContain('isToolResult');
     expect(result.untouched).toContain('data:image/png;base64,');
   });
+
+  test('non-user rows are not processed by the migration', () => {
+    const ASSISTANT_LEGACY_CONTENT = JSON.stringify({
+      role: 'assistant',
+      content: [
+        {
+          type: 'image',
+          image:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9ugAAAABJRU5ErkJggg==',
+        },
+      ],
+    });
+
+    const result = runInFreshProcess(
+      home,
+      `
+        import path from 'node:path';
+        import os from 'node:os';
+        import { existsSync } from 'fs';
+        await database.runMigrations();
+        const sessionId = await database.createSession();
+        await database.createMessage(sessionId, ${JSON.stringify(ASSISTANT_LEGACY_CONTENT)}, 'assistant');
+        await database.migrateImageDataUrlsToBlobs();
+        const row = (await database.getMessages(sessionId))[0]!;
+        const record = JSON.parse(row.content);
+        const image = record.content.find((part: { type: string; hash?: string; image?: string }) => part.type === 'image');
+        const blobStore = path.join(os.homedir(), '.babypanda', '.local', 'blob-store');
+        console.log(JSON.stringify({
+          role: row.role,
+          content: row.content,
+          hasImageUrl: typeof image?.image === 'string',
+          hash: image?.hash,
+          blobExists: typeof image?.hash === 'string' && existsSync(path.join(blobStore, image.hash)),
+        }));
+        database.closeDatabase();
+      `,
+    ) as {
+      role: string;
+      content: string;
+      hasImageUrl: boolean;
+      hash: string | undefined;
+      blobExists: boolean;
+    };
+
+    expect(result.role).toBe('assistant');
+    // Non-user rows are skipped: the image part is still a data URL.
+    expect(result.hasImageUrl).toBe(true);
+    expect(result.hash).toBeUndefined();
+    expect(result.blobExists).toBe(false);
+    expect(result.content).toContain('data:image/png;base64,');
+  });
 });
