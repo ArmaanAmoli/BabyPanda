@@ -74,3 +74,6 @@ export {
   McpServerExistsError,
   McpServerNotFoundError,
 };
+
+import { BlobStore } from './src/imageStore';
+export { BlobStore };

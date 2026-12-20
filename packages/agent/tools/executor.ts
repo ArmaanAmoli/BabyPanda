@@ -692,7 +692,7 @@ export class ToolExecutor {
       const dataUrl = await imagePathToURL(parsed.data.path);
       const imageMessage: UserMessage = {
         role: Role.user,
-        isToolResult: true,
+        isInjected: true,
         content: [
           { type: 'text', text: `[view_image] ${parsed.data.path}` },
           { type: 'image', image: dataUrl },

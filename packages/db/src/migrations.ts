@@ -1,3 +1,6 @@
+import type { Database } from 'bun:sqlite';
+import { migrateImageDataUrlsToBlobs } from './imageMigration';
+
 /**
  * Embedded database migrations.
  *
@@ -12,6 +15,12 @@
 export type Migration = {
   name: string;
   statements: string[];
+  /**
+   * Optional non-SQL data transform executed instead of `statements`, for
+   * migrations that need application logic (decoding data URLs, writing
+   * blobs) which pure SQL cannot express. Receives the raw SQLite client.
+   */
+  run?: (client: Database) => Promise<void> | void;
 };
 
 export const migrations: Migration[] = [
@@ -303,5 +312,13 @@ export const migrations: Migration[] = [
       // simply have no stored connections.
       `ALTER TABLE \`session\` ADD \`mcp_servers\` text;`,
     ],
+  },
+  {
+    name: '20261219000000_image_data_urls_to_blobs',
+    // Not pure SQL: each image part must be decoded, stored as a blob, and
+    // rewritten in the row's content JSON. The transform lives in
+    // ./imageMigration and is invoked via `run` below.
+    statements: [],
+    run: migrateImageDataUrlsToBlobs,
   },
 ];

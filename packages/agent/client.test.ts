@@ -129,16 +129,16 @@ describe('toProviderMessages', () => {
     ]);
   });
 
-  test('the CLI-only isToolResult flag never reaches the provider', () => {
+  test('the CLI-only isInjected flag never reaches the provider', () => {
     const messages: MessagesArray = [
-      { role: Role.user, isToolResult: true, content: 'the image for your last tool call' },
+      { role: Role.user, isInjected: true, content: 'the image for your last tool call' },
     ];
     const converted = toProviderMessages(messages, true);
     expect(converted[0]).toEqual({
       role: Role.user,
       content: 'the image for your last tool call',
     });
-    expect(JSON.stringify(converted)).not.toContain('isToolResult');
+    expect(JSON.stringify(converted)).not.toContain('isInjected');
   });
 
   test('non-user messages are never rewritten, even with array content', () => {
@@ -527,6 +527,45 @@ describe('a request body that cannot be built', () => {
       // Initial POST + three retries, then the error is surfaced.
       expect(postCount).toBe(4);
       expect(String(result.error)).toContain('429');
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('a 503 is retried and surfaces the response body text, not just the status', async () => {
+    let postCount = 0;
+    const { server, baseUrl } = startMockServer((req) => {
+      if (req.method === 'POST') {
+        postCount += 1;
+        return new Response(
+          JSON.stringify({
+            error: { message: 'content safety screening is temporarily unavailable' },
+          }),
+          {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+          },
+        );
+      }
+      return new Response('not found', { status: 404 });
+    });
+    try {
+      const client = clientFor(baseUrl);
+      // Production backoff is 5s/10s/15s; shrink it for the test.
+      client.transientRetryDelayMs = 1;
+      const result = await client.chatCompletion(
+        MESSAGES,
+        MODEL,
+        ProvidersEnum.Nvidia,
+        ReasoningEffort.high,
+      );
+      expect(result.systemError).toBe(true);
+      expect(result.permanent).toBeUndefined();
+      // Initial POST + three retries, then the error is surfaced.
+      expect(postCount).toBe(4);
+      const message = String(result.error);
+      expect(message).toContain('503');
+      expect(message).toContain('content safety screening is temporarily unavailable');
     } finally {
       server.stop();
     }

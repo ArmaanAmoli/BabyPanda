@@ -37,8 +37,8 @@ describe('readPngSize', () => {
 	});
 });
 
-test('the image cap is 20 MB', () => {
-	expect(MAX_IMAGE_BYTES).toBe(20 * 1024 * 1024);
+test('the image cap is 19,660,800 bytes', () => {
+	expect(MAX_IMAGE_BYTES).toBe(19_660_800);
 });
 
 describe('decodeClipboardImages', () => {
@@ -106,20 +106,20 @@ describe('decodeClipboardImages', () => {
 		expect(decodeClipboardImages(Buffer.from('\n\n'), true)).toEqual([]);
 	});
 
-	test('rejects an image past the 20 MB cap', () => {
-		// 20 MB + 1 byte of image data, base64-encoded.
+	test('rejects an image past the per-image cap', () => {
+		// 19,660,800 bytes + 1 byte of image data, base64-encoded.
 		const oversized = Buffer.alloc(MAX_IMAGE_BYTES + 1, 1).toString('base64');
 		expect(() =>
 			decodeClipboardImages(Buffer.from(oversized, 'utf8'), true),
-		).toThrow(/exceeds 20 MB/);
+		).toThrow(/exceeds the per-image cap/);
 		// Native sources carry raw bytes, so the cap applies before base64.
 		expect(() =>
 			decodeClipboardImages(Buffer.alloc(MAX_IMAGE_BYTES + 1, 1), false),
-		).toThrow(/exceeds 20 MB/);
+		).toThrow(/exceeds the per-image cap/);
 	});
 
-	test('accepts an image exactly at the 20 MB cap', () => {
-		// Exactly 20 MB of image data with a valid PNG header, padded out.
+	test('accepts an image exactly at the per-image cap', () => {
+		// Exactly 19,660,800 bytes of image data with a valid PNG header, padded out.
 		const png = pngHeader(64, 64);
 		const padded = Buffer.concat([
 			png,

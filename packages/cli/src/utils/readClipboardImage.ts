@@ -21,14 +21,14 @@ import {spawn} from 'node:child_process';
  * too large.
  */
 
-/** Hard cap on any single source image, in bytes of image data: 20 MB. */
-export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+/** Hard cap on any single source image, in bytes of image data: 19,660,800. */
+export const MAX_IMAGE_BYTES = 19_660_800;
 
 /**
  * Cap on images per paste. A prompt carrying more than this is not reviewable
- * by a human, and each image is up to 20 MB, so the cap bounds both the chip
- * rows and the payload. The PowerShell fallback stops reading at the same
- * number so a 500-file selection never reaches this module.
+ * by a human, and each image is up to 19,660,800 bytes, so the cap bounds
+ * both the chip rows and the payload. The PowerShell fallback stops reading
+ * at the same number so a 500-file selection never reaches this module.
  */
 export const MAX_IMAGES_PER_PASTE = 10;
 
@@ -80,8 +80,8 @@ if ($candidates.Count -eq 0 -and [System.Windows.Forms.Clipboard]::ContainsFileD
 }
 
 $lines = New-Object System.Collections.ArrayList;
-# Native resolution is preserved end to end; the 20 MB cap is enforced by the
-# caller on the decoded bytes, uniformly for every source.
+# Native resolution is preserved end to end; the per-image cap is enforced by
+# the caller on the decoded bytes, uniformly for every source.
 foreach ($img in $candidates) {
 	try {
 		$ms = New-Object System.IO.MemoryStream;
@@ -173,7 +173,9 @@ export function decodeClipboardImages(
 ): ClipboardImage[] {
 	// A native tool's raw stdout can already be ruled out before base64-ing it.
 	if (!base64Output && stdout.length > MAX_IMAGE_BYTES) {
-		throw new Error('Image too large: the clipboard image exceeds 20 MB');
+		throw new Error(
+			'Image too large: the clipboard image exceeds the per-image cap',
+		);
 	}
 
 	const blobs = base64Output
@@ -187,11 +189,15 @@ export function decodeClipboardImages(
 
 		// Cheap reject before decoding: base64 expands bytes by 4/3.
 		if (base64.length > 4 * Math.ceil(MAX_IMAGE_BYTES / 3)) {
-			throw new Error('Image too large: the clipboard image exceeds 20 MB');
+			throw new Error(
+				'Image too large: the clipboard image exceeds the per-image cap',
+			);
 		}
 		const png = Buffer.from(base64, 'base64');
 		if (png.length > MAX_IMAGE_BYTES) {
-			throw new Error('Image too large: the clipboard image exceeds 20 MB');
+			throw new Error(
+				'Image too large: the clipboard image exceeds the per-image cap',
+			);
 		}
 
 		const size = readPngSize(png);

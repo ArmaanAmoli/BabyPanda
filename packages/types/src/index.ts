@@ -135,13 +135,20 @@ export const TextContentPartSchema = BaseSchema.extend({
 
 export const ImageContentPartSchema = BaseSchema.extend({
   type: z.literal('image'),
-  image: ImageUrlSchema,
+  /** Inline data URL for an active image. Optional: a persisted part may
+   * reference a blob by sha256 hash (`hash`) instead, resolved lazily from
+   * the blob store. */
+  image: ImageUrlSchema.optional(),
+  /** sha256 of the image bytes stored in the blob store (`~/.babypanda/.local/blob-store/<sha256>`).
+   * Optional: when set, `image` may be absent and resolved via `blobToDataUrl`. */
+  hash: z.string().optional(),
 });
 
 /**
- * OpenAI-style content parts for a user message: text parts plus image parts
- * (each image is a data URL). An array rather than a fixed [text, image]
- * tuple so one prompt can carry several pasted images.
+ * OpenAI-style content parts for a user message: text parts plus image parts.
+ * An image part carries either an inline data URL (`image`) or a blob-store
+ * reference (`hash`). An array rather than a fixed [text, image] tuple so one
+ * prompt can carry several pasted images.
  */
 export const MultiModalContentSchema = z.array(
   z.union([TextContentPartSchema, ImageContentPartSchema]),
@@ -161,7 +168,7 @@ export const UserMessageSchema = z.object({
    * the flag existed still parse to `false`, so the CLI can render real user
    * messages only.
    */
-  isToolResult: z.boolean().default(false).optional(),
+  isInjected: z.boolean().default(false).optional(),
 });
 
 export type UserMessage = z.infer<typeof UserMessageSchema>;
@@ -376,12 +383,12 @@ export const WsEventMessageSchema = z.discriminatedUnion('eventType', [
       role: z.enum(Role).exclude([Role.assistant, Role.skill]),
       content: z.string().or(MultiModalContentSchema),
     }),
-    BaseSchema.extend({
-      eventType: z.literal(WsEventTypeSchema.enum.message),
-      role: z.literal(Role.assistant),
-      contentType: z.enum(ContentType),
-      content: z.string(),
-    }),
+    // BaseSchema.extend({
+    //   eventType: z.literal(WsEventTypeSchema.enum.message),
+    //   role: z.literal(Role.assistant),
+    //   contentType: z.enum(ContentType),
+    //   content: z.string(),
+    // }),
   ]),
   BaseSchema.extend({
     eventType: z.literal(WsEventTypeSchema.enum.setting),
