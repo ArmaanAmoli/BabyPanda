@@ -199,6 +199,12 @@ class BabyPandaClient {
    * it without changing the production backoff.
    */
   rateLimitRetryBaseDelayMs = RATE_LIMIT_RETRY_BASE_DELAY_MS;
+  /**
+   * Cool-down before the first transient (5xx/408) retry: 5s, 10s, 15s,
+   * capped at 30s. Public so tests can shrink it without changing the
+   * production backoff.
+   */
+  transientRetryDelayMs = 5_000;
   private options = {};
   constructor({ url, apikey }: UrlApi, sessionId: string) {
     this.url = url;
@@ -278,6 +284,7 @@ class BabyPandaClient {
       return { response, systemError: false };
     } catch (error: unknown) {
       const details = await getErrorDetails(error);
+      let reportedError: unknown;
       if (axios.isAxiosError(error)) {
         if (error.code === 'ERR_NETWORK') {
           return { systemError: true, error: 'No internet' };
@@ -318,8 +325,12 @@ class BabyPandaClient {
         const delayMs =
           status === 429
             ? Math.max(this.rateLimitRetryBaseDelayMs * attempt, retryAfter ?? 0)
-            : Math.min(30_000, 5_000 * attempt);
+            : Math.min(30_000, this.transientRetryDelayMs * attempt);
         await setTimeout(delayMs);
+        // Surface the provider's own error body (not just the status code)
+        // when the retry budget is exhausted: e.g.
+        // "HTTP 503: content safety screening is temporarily unavailable".
+        reportedError = httpErrorMessage(error.response?.status, details.responseBody ?? '');
       } else {
         // Not a transport failure at all: the request body could not be built
         // (an image sent to a text-only model, an unknown model id). Nothing
@@ -336,7 +347,7 @@ class BabyPandaClient {
         isRetrying,
         retrysDone,
         requestTools,
-        error,
+        reportedError,
       );
     }
   }
@@ -550,6 +561,34 @@ function chatCompletionToSseResponse(response: AxiosResponse, body: string): Axi
   };
   const sse = `data: ${JSON.stringify(chunk)}\ndata: [DONE]\n`;
   return { ...response, data: Readable.from([sse]) };
+}
+
+/**
+ * Turns a transient axios error's status + body into one human-readable
+ * string, e.g. "HTTP 503: content safety screening is temporarily
+ * unavailable". The response body is parsed as JSON and the provider's own
+ * error message is preferred over the raw body; anything unparsable falls
+ * back to the raw body text (truncated to 500 chars). When there is no
+ * status (timeouts, reset connections), only the detail is returned.
+ */
+function httpErrorMessage(status: number | undefined, responseBody: string): string {
+  let detail: string;
+  try {
+    const parsed = JSON.parse(responseBody);
+    detail =
+      typeof parsed?.error?.message === 'string'
+        ? parsed.error.message
+        : typeof parsed?.error?.type === 'string'
+          ? parsed.error.type
+          : typeof parsed?.error === 'string'
+            ? parsed.error
+            : typeof parsed?.message === 'string'
+              ? parsed.message
+              : responseBody.slice(0, 500);
+  } catch {
+    detail = responseBody.slice(0, 500);
+  }
+  return status == null ? detail : `HTTP ${status}: ${detail}`;
 }
 
 const getErrorDetails = async (error: unknown) => {
