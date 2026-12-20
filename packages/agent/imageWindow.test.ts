@@ -7,6 +7,7 @@ import {
   type UserMessage,
   type ImageContentPart,
 } from '@baby-panda/types';
+import { BlobStore } from '@baby-panda/utils';
 import { ProvidersEnum } from './config/models';
 import { ImageWindow } from './imageWindow';
 
@@ -236,6 +237,70 @@ describe('image window', () => {
     expect(alsoPasted).toBeDefined();
     expect(alsoPasted!.role).toBe(Role.user);
     expect((alsoPasted as UserMessage).isInjected).toBe(true);
+  });
+
+  test('verify keeps the most recent maxImages and displaces the oldest', async () => {
+    const messages: MessagesArray = [];
+    const messageSequence = new Map<object, number>();
+    const sequenceToMessage = new Map<number, MessagesArray[number]>();
+    const host = {
+      messages,
+      model: 'qwen/qwen4-35b-a3b', // maxImages: 4
+      provider: ProvidersEnum.Nvidia,
+      messageSequence,
+      sequenceToMessage,
+    };
+    const window = new ImageWindow(host);
+
+    // 6 images, oldest-first, sequences 0..5 — more than maxImages (4).
+    const images = [0, 1, 2, 3, 4, 5].map(distinctDataUrl);
+    const carrierMessages: UserMessage[] = [];
+    for (const [i, image] of images.entries()) {
+      const hash = blobHash(image);
+      // The blob must exist in the store so verify() can materialize active images.
+      await BlobStore.store(BlobStore.dataUrlToBlob(image));
+      const message: UserMessage = { role: Role.user, content: [{ type: 'image', image, hash }] };
+      carrierMessages.push(message);
+      messages.push(message);
+      messageSequence.set(message, i);
+      sequenceToMessage.set(i, message);
+    }
+
+    await window.verify();
+
+    // Active window holds the MOST RECENT maxImages (the last 4), oldest first.
+    expect(window.active).toHaveLength(4);
+    expect(window.active.map((entry) => entry.hash)).toEqual(images.slice(2).map(blobHash));
+    expect(window.active.map((entry) => entry.sequence)).toEqual([2, 3, 4, 5]);
+
+    // The 2 oldest images (sequences 0, 1) were displaced: image parts removed
+    // and an "omitted" placeholder spliced immediately after each carrying message.
+    for (const [i, image] of images.slice(0, 2).entries()) {
+      const hash = blobHash(image);
+      expect(
+        messages.some(
+          (message) =>
+            Array.isArray(message.content) &&
+            message.content.some(
+              (part) => part.type === 'image' && (part as ImageContentPart).hash === hash,
+            ),
+        ),
+      ).toBe(false); // removed from every message
+
+      const messageIndex = messages.indexOf(carrierMessages[i]!);
+      expect(messageIndex).toBeGreaterThanOrEqual(0);
+      const placeholder = messages[messageIndex! + 1];
+      expect(placeholder).toBeDefined();
+      expect(placeholder!.role).toBe(Role.user);
+      expect((placeholder as UserMessage).isInjected).toBe(true);
+      expect(
+        typeof placeholder!.content === 'string'
+          ? ''
+          : JSON.stringify(placeholder!.content),
+      ).toContain(
+        `Image omitted from context. You can read it from ~/.babypanda/.local/blob-store/${hash}`,
+      );
+    }
   });
 
   test('byte-cap pruning prunes the oldest active images first', async () => {

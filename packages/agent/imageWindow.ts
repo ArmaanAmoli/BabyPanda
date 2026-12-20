@@ -190,8 +190,9 @@ export class ImageWindow {
         }
       }
     }
-    const active = rebuilt.slice(0, maxImages);
-    const displaced = rebuilt.slice(maxImages);
+    const displacedCount = Math.max(0, rebuilt.length - maxImages);
+    const displaced = rebuilt.slice(0, displacedCount);
+    const active = rebuilt.slice(displacedCount);
     this.entries = active;
     await this.materialize();
     const pruned = await this.pruneToByteCap();
