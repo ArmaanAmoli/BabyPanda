@@ -662,7 +662,10 @@ export class BabyPandaAgent extends EventEmitter {
       // ran. Insert at the end of the leading run of system messages so it
       // sits at the front of the context, before history.
       insertAt = 0;
-      while (insertAt < this.messages.length && this.messages[insertAt].role === Role.system) {
+      while (
+        insertAt < this.messages.length &&
+        this.messages[insertAt]?.role === Role.system
+      ) {
         insertAt += 1;
       }
     }
@@ -985,6 +988,9 @@ export class BabyPandaAgent extends EventEmitter {
       // system instruction that previously told the model browsing was off.
       this.webToolsConfigured = await this.refreshWebTools();
       this.syncWebToolsInstruction();
+      // Instruction files can be edited mid-session; re-read them so the
+      // change applies from the next request instead of the next session.
+      await this.syncAgentInstructions();
       // External MCP tools ride on the same per-turn refresh: a config change
       // made in another terminal, or a connect/disconnect from /mcp, applies
       // from the next turn on.
