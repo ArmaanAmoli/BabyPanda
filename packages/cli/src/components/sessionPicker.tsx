@@ -45,7 +45,7 @@ import {resolvePickerAction} from '../utils/sessionPickerKeys';
 const CHROME_ROWS = 5;
 
 const FOOTER_HINTS =
-	'↑↓ move · enter open · ctrl+n new · ctrl+l clear · esc quit';
+	'↑↓ move · enter open · ctrl+n new · ctrl+l clear · ctrl+d delete · esc quit';
 
 const SEARCH_PLACEHOLDER = 'Search sessions by name…';
 
@@ -59,6 +59,11 @@ export interface SessionPickerProps {
 	/** Starts a fresh session, exactly as a bare `babypanda` always did. */
 	onNewSession: () => void | Promise<void>;
 	/**
+	 * Deletes a session. The picker calls this and leaves the row removal to
+	 * the caller: the list is re-rendered from the caller's props.
+	 */
+	onDelete: (sessionId: string) => void | Promise<void>;
+	/**
 	 * Called before the screen is left for good. The picker exits the process
 	 * itself, so a host that has nothing to clean up can leave this out.
 	 */
@@ -70,6 +75,7 @@ export function SessionPicker({
 	loadError = null,
 	onOpen,
 	onNewSession,
+	onDelete,
 	onQuit,
 }: SessionPickerProps) {
 	const {exit} = useApp();
@@ -82,6 +88,7 @@ export function SessionPicker({
 	const [pending, setPending] = React.useState<'opening' | 'starting' | null>(
 		null,
 	);
+	const [deleting, setDeleting] = React.useState(false);
 	const [startError, setStartError] = React.useState<string | null>(null);
 
 	const filtered = React.useMemo(
@@ -149,6 +156,23 @@ export function SessionPicker({
 		}
 	};
 
+	const deleteSelected = async () => {
+		if (pending || deleting) return;
+		const session = filtered[selectedIndex];
+		if (!session) return;
+
+		setDeleting(true);
+		try {
+			await onDelete(session.id);
+		} catch (error) {
+			setStartError(`Could not delete ${session.name}: ${String(error)}`);
+		} finally {
+			// The picker stays mounted after a delete, so the guard is only
+			// held for the duration of the request.
+			setDeleting(false);
+		}
+	};
+
 	useInput((input, key) => {
 		const action = resolvePickerAction(input, key);
 		if (!action) return;
@@ -169,6 +193,9 @@ export function SessionPicker({
 				return;
 			case 'new-session':
 				void startNewSession();
+				return;
+			case 'delete-session':
+				void deleteSelected();
 				return;
 			case 'open':
 				void openSelected();
@@ -223,6 +250,7 @@ export function SessionPicker({
 				{startError != null && <Text color={ERROR_TEXT}>{startError}</Text>}
 				{pending === 'starting' && <Text dimColor>Starting session…</Text>}
 				{pending === 'opening' && <Text dimColor>Opening session…</Text>}
+				{deleting && <Text dimColor>Deleting…</Text>}
 				{pending == null && loadError == null && filtered.length === 0 && (
 					<Text dimColor>{`No sessions match “${search.text.trim()}”`}</Text>
 				)}
