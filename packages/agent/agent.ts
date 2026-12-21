@@ -582,6 +582,18 @@ export class BabyPandaAgent extends EventEmitter {
   }
 
   /**
+   * Rebuilds the leading system preamble in place each turn so edits to
+   * AGENTS.md / BABYPANDA.md (and memory / skills) take effect without a
+   * session restart. Owns the preamble via preambleLength instead of
+   * guessing positions.
+   */
+  private async refreshSystemPreamble(): Promise<void> {
+    const preamble = await this.buildSystemPreamble();
+    this.messages.splice(0, this.preambleLength, ...preamble);
+    this.preambleLength = preamble.length;
+  }
+
+  /**
    * Re-reads the skills from disk and updates the skills system message in
    * place. A successful addSkill changes what getSkillsFiles() returns, so
    * without this the new skill stays invisible to the model until the next
