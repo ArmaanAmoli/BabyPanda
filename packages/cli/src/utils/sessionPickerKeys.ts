@@ -14,6 +14,7 @@ export type PickerAction =
 	| {kind: 'jump'; to: 'first' | 'last'}
 	| {kind: 'open'}
 	| {kind: 'new-session'}
+	| {kind: 'delete-session'}
 	| {kind: 'clear-search'}
 	| {kind: 'quit'}
 	| {kind: 'edit'; edit: SearchEdit};
@@ -43,6 +44,7 @@ export function resolvePickerAction(
 	// Ctrl+N rather than N: a search field owns every printable character, and
 	// a capital N is a perfectly reasonable thing to look for.
 	if (key.ctrl && input === 'n') return {kind: 'new-session'};
+	if (key.ctrl && input === 'd') return {kind: 'delete-session'};
 
 	if (key.upArrow) return {kind: 'move', delta: -1};
 	if (key.downArrow) return {kind: 'move', delta: 1};

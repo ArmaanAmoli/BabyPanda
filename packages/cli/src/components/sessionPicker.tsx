@@ -45,9 +45,16 @@ import {resolvePickerAction} from '../utils/sessionPickerKeys';
 const CHROME_ROWS = 5;
 
 const FOOTER_HINTS =
-	'↑↓ move · enter open · ctrl+n new · ctrl+l clear · esc quit';
+	'↑↓ move · enter open · ctrl+n new · ctrl+l clear · ctrl+d delete · esc quit';
 
 const SEARCH_PLACEHOLDER = 'Search sessions by name…';
+
+/**
+ * How long a delete confirmation stays armed. Deleting is destructive and
+ * one keystroke away from an accident, so the first ctrl+d only asks; if the
+ * user does not answer with a second ctrl+d in time, nothing happens.
+ */
+const DELETE_CONFIRM_MS = 3000;
 
 export interface SessionPickerProps {
 	/** Sessions of the current directory, most recently active first. */
@@ -58,6 +65,11 @@ export interface SessionPickerProps {
 	onOpen: (sessionId: string) => void | Promise<void>;
 	/** Starts a fresh session, exactly as a bare `babypanda` always did. */
 	onNewSession: () => void | Promise<void>;
+	/**
+	 * Deletes a session. The picker calls this and leaves the row removal to
+	 * the caller: the list is re-rendered from the caller's props.
+	 */
+	onDelete: (sessionId: string) => void | Promise<void>;
 	/**
 	 * Called before the screen is left for good. The picker exits the process
 	 * itself, so a host that has nothing to clean up can leave this out.
@@ -70,6 +82,7 @@ export function SessionPicker({
 	loadError = null,
 	onOpen,
 	onNewSession,
+	onDelete,
 	onQuit,
 }: SessionPickerProps) {
 	const {exit} = useApp();
@@ -82,7 +95,36 @@ export function SessionPicker({
 	const [pending, setPending] = React.useState<'opening' | 'starting' | null>(
 		null,
 	);
+	const [deleting, setDeleting] = React.useState(false);
 	const [startError, setStartError] = React.useState<string | null>(null);
+	// The session the next ctrl+d would delete, or null when no confirmation
+	// is pending. The timer that disarms it lives in a ref: it must survive
+	// re-renders without re-arming itself.
+	const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(
+		null,
+	);
+	const confirmDeleteTimer = React.useRef<ReturnType<typeof setTimeout> | null>(
+		null,
+	);
+
+	const clearDeleteConfirmation = React.useCallback(() => {
+		if (confirmDeleteTimer.current != null) {
+			clearTimeout(confirmDeleteTimer.current);
+			confirmDeleteTimer.current = null;
+		}
+		setConfirmDeleteId(null);
+	}, []);
+
+	// A confirmation left armed when the screen goes away must not keep the
+	// process alive or fire into an unmounted component.
+	React.useEffect(
+		() => () => {
+			if (confirmDeleteTimer.current != null) {
+				clearTimeout(confirmDeleteTimer.current);
+			}
+		},
+		[],
+	);
 
 	const filtered = React.useMemo(
 		() => filterSessionsByQuery(sessions, search.text),
@@ -149,9 +191,48 @@ export function SessionPicker({
 		}
 	};
 
+	const deleteSelected = async () => {
+		if (pending || deleting) return;
+		const session = filtered[selectedIndex];
+		if (!session) return;
+
+		if (confirmDeleteId !== session.id) {
+			// First tap on this session: arm the confirmation instead of
+			// deleting. A tap on a different session re-arms it there, so the
+			// confirmation always follows the highlight.
+			if (confirmDeleteTimer.current != null) {
+				clearTimeout(confirmDeleteTimer.current);
+			}
+			setConfirmDeleteId(session.id);
+			confirmDeleteTimer.current = setTimeout(() => {
+				confirmDeleteTimer.current = null;
+				setConfirmDeleteId(null);
+			}, DELETE_CONFIRM_MS);
+			return;
+		}
+
+		clearDeleteConfirmation();
+		setDeleting(true);
+		try {
+			await onDelete(session.id);
+		} catch (error) {
+			setStartError(`Could not delete ${session.name}: ${String(error)}`);
+		} finally {
+			// The picker stays mounted after a delete, so the guard is only
+			// held for the duration of the request.
+			setDeleting(false);
+		}
+	};
+
 	useInput((input, key) => {
 		const action = resolvePickerAction(input, key);
 		if (!action) return;
+
+		// Any key other than the confirming ctrl+d disarms a pending delete,
+		// and the key itself is then handled as usual.
+		if (action.kind !== 'delete-session' && confirmDeleteId != null) {
+			clearDeleteConfirmation();
+		}
 
 		switch (action.kind) {
 			case 'quit':
@@ -169,6 +250,9 @@ export function SessionPicker({
 				return;
 			case 'new-session':
 				void startNewSession();
+				return;
+			case 'delete-session':
+				void deleteSelected();
 				return;
 			case 'open':
 				void openSelected();
@@ -223,6 +307,10 @@ export function SessionPicker({
 				{startError != null && <Text color={ERROR_TEXT}>{startError}</Text>}
 				{pending === 'starting' && <Text dimColor>Starting session…</Text>}
 				{pending === 'opening' && <Text dimColor>Opening session…</Text>}
+				{deleting && <Text dimColor>Deleting…</Text>}
+				{confirmDeleteId != null && (
+					<Text color={ERROR_TEXT}>Press ctrl+d again to confirm delete</Text>
+				)}
 				{pending == null && loadError == null && filtered.length === 0 && (
 					<Text dimColor>{`No sessions match “${search.text.trim()}”`}</Text>
 				)}

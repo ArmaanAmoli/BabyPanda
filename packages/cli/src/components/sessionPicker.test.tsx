@@ -77,6 +77,7 @@ const SESSIONS = [
 
 let emitter: EventEmitter | undefined;
 let opened: string[] = [];
+let deleted: string[] = [];
 let started = 0;
 let quit = 0;
 
@@ -98,6 +99,9 @@ function Harness(props: {
 			onNewSession={() => {
 				started += 1;
 			}}
+			onDelete={id => {
+				deleted.push(id);
+			}}
 			onQuit={() => {
 				quit += 1;
 			}}
@@ -111,6 +115,7 @@ async function renderPicker({
 }: {loadError?: string | null; sessions?: SessionSummary[]} = {}) {
 	emitter = undefined;
 	opened = [];
+	deleted = [];
 	started = 0;
 	quit = 0;
 	const stdout = new TestStdout(COLUMNS);
@@ -153,6 +158,7 @@ const ENTER = '\r';
 const ESCAPE = '\u001b';
 const CTRL_L = '\u000c';
 const CTRL_N = '\u000e';
+const CTRL_D = '\u0004';
 
 // eslint-disable-next-line no-control-regex
 const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g;
@@ -282,6 +288,126 @@ describe('session picker', () => {
 		expect(started).toBe(0);
 		expect(rows()[0]).toContain('0 of 3 sessions');
 		expect(rows()[1]).toContain('nN');
+
+		instance.unmount();
+	});
+
+	test('a single ctrl+d asks for confirmation instead of deleting', async () => {
+		const {instance, rows, emit} = await renderPicker();
+
+		emit(CTRL_D);
+		await sleep(100);
+
+		expect(deleted).toEqual([]);
+		expect(opened).toEqual([]);
+		expect(rows().some(line => line.includes('ctrl+d again'))).toBe(true);
+
+		instance.unmount();
+	});
+
+	test('the confirmation message says ctrl+d again', async () => {
+		const {instance, rows, emit} = await renderPicker();
+
+		emit(CTRL_D);
+		await sleep(100);
+
+		const message = rows().find(line => line.includes('ctrl+d again'));
+		expect(message).toBeDefined();
+		expect(message).toContain('Press ctrl+d again to confirm delete');
+
+		instance.unmount();
+	});
+
+	test('a second ctrl+d deletes the highlighted session', async () => {
+		const {instance, rows, emit} = await renderPicker();
+
+		emit(CTRL_D);
+		await sleep(50);
+		emit(CTRL_D);
+		await waitFor(() => deleted.length === 1, 'first session deleted');
+		expect(deleted).toEqual(['01M77HWGB50QE8H3MTHFGPC4XY']);
+		expect(opened).toEqual([]);
+		// The confirmation is spent: the message is gone.
+		expect(rows().some(line => line.includes('ctrl+d again'))).toBe(false);
+
+		instance.unmount();
+	});
+
+	test('another key cancels the pending delete without deleting', async () => {
+		const {instance, rows, emit} = await renderPicker();
+
+		emit(CTRL_D);
+		await sleep(50);
+		emit('a');
+		await sleep(100);
+
+		expect(deleted).toEqual([]);
+		expect(rows().some(line => line.includes('ctrl+d again'))).toBe(false);
+		// The key itself was still handled normally: 'a' landed in the query.
+		expect(rows()[0]).toContain('1 of 3 sessions');
+
+		instance.unmount();
+	});
+
+	test('the down arrow cancels the pending delete and still moves', async () => {
+		const {instance, rows, emit} = await renderPicker();
+
+		emit(CTRL_D);
+		await sleep(50);
+		emit(DOWN);
+		await sleep(100);
+
+		expect(deleted).toEqual([]);
+		expect(rows().some(line => line.includes('ctrl+d again'))).toBe(false);
+		// The arrow was not swallowed: a fresh two-tap delete now targets the
+		// second session.
+		emit(CTRL_D);
+		await sleep(50);
+		emit(CTRL_D);
+		await waitFor(() => deleted.length === 1, 'second session deleted');
+		expect(deleted).toEqual(['01M76GD4617ZTSHNMWRWZ322Z0']);
+
+		instance.unmount();
+	});
+
+	test('moving to another session moves the confirmation with it', async () => {
+		const {instance, emit} = await renderPicker();
+
+		emit(CTRL_D);
+		await sleep(50);
+		emit(DOWN);
+		await sleep(50);
+		// The first tap armed a confirmation on session one; the arrow moved
+		// the highlight, so the next tap re-arms on session two instead of
+		// deleting either.
+		emit(CTRL_D);
+		await sleep(50);
+		expect(deleted).toEqual([]);
+		emit(CTRL_D);
+		await waitFor(() => deleted.length === 1, 'second session deleted');
+		expect(deleted).toEqual(['01M76GD4617ZTSHNMWRWZ322Z0']);
+
+		instance.unmount();
+	});
+
+	test('ctrl+d deletes the session the arrows moved to', async () => {
+		const {instance, emit} = await renderPicker();
+
+		emit(DOWN);
+		await sleep(50);
+		emit(CTRL_D);
+		await sleep(50);
+		emit(CTRL_D);
+		await waitFor(() => deleted.length === 1, 'second session deleted');
+		expect(deleted).toEqual(['01M76GD4617ZTSHNMWRWZ322Z0']);
+
+		instance.unmount();
+	});
+
+	test('the footer hints mention ctrl+d delete', async () => {
+		const {instance, rows} = await renderPicker();
+
+		expect(rows().at(-1)).toContain('ctrl+d delete');
 
 		instance.unmount();
 	});
