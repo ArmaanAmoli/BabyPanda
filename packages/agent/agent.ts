@@ -606,6 +606,39 @@ export class BabyPandaAgent extends EventEmitter {
     }
   }
 
+  /**
+   * Re-reads AGENTS.md / BABYPANDA.md at the start of every loop iteration.
+   * Keeps the first system message (babypanda instructions), removes every
+   * subsequent system message, and replaces them with fresh instruction-file
+   * results so edits take effect without a session restart.
+   */
+  private async syncAgentInstructions(): Promise<void> {
+    let fresh: SystemMessage[];
+    try {
+      fresh = await getAgentInstructions();
+    } catch (err) {
+      void logError(
+        LogType.agent,
+        this.projectDirectoryName,
+        this.sessionId,
+        'failed to re-read AGENTS.md / BABYPANDA.md instructions; keeping previous',
+        err,
+      );
+      return;
+    }
+
+    // Count system messages after the first one (index 0); they are
+    // contiguous, so remove and replace them in a single splice.
+    let count = 0;
+    while (
+      1 + count < this.messages.length &&
+      this.messages[1 + count].role === Role.system
+    ) {
+      count += 1;
+    }
+    this.messages.splice(1, count, ...fresh);
+  }
+
   /** Keeps the model instructions in sync with the credentials found for this request. */
   private syncWebToolsInstruction() {
     const instructionIndex = this.messages.findIndex(
@@ -920,6 +953,9 @@ export class BabyPandaAgent extends EventEmitter {
       // system instruction that previously told the model browsing was off.
       this.webToolsConfigured = await this.refreshWebTools();
       this.syncWebToolsInstruction();
+      // Instruction files can be edited mid-session; re-read them so the
+      // change applies from the next request instead of the next session.
+      await this.syncAgentInstructions();
       // External MCP tools ride on the same per-turn refresh: a config change
       // made in another terminal, or a connect/disconnect from /mcp, applies
       // from the next turn on.
