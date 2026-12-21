@@ -613,6 +613,64 @@ export class BabyPandaAgent extends EventEmitter {
     }
   }
 
+  /**
+   * Re-reads AGENTS.md / BABYPANDA.md from disk at the start of every loop
+   * iteration and swaps the resulting system messages into this.messages in
+   * place, so edits to an instruction file take effect without a session
+   * restart.
+   *
+   * The previous block is identified by object identity (only createContext
+   * ever puts those exact objects into this.messages), which keeps the swap
+   * idempotent: repeated calls within the same turn replace, never duplicate.
+   *
+   * If reading fails (e.g. permissions), the previous instructions stay in
+   * place and the error is logged instead of killing the turn.
+   */
+  private async syncAgentInstructions(): Promise<void> {
+    let fresh: SystemMessage[];
+    try {
+      fresh = await getAgentInstructions();
+    } catch (err) {
+      void logError(
+        LogType.agent,
+        this.projectDirectoryName,
+        this.sessionId,
+        'failed to re-read AGENTS.md / BABYPANDA.md instructions mid-session; keeping previous instructions',
+        err,
+      );
+      return;
+    }
+
+    // Where the stale block lives (by object identity). -1 if there was none.
+    let insertAt = -1;
+    for (let i = 0; i < this.messages.length; i += 1) {
+      if (this.agentInstructionMessages.includes(this.messages[i] as SystemMessage)) {
+        insertAt = i;
+        break;
+      }
+    }
+
+    // Remove stale entries, back to front so earlier indices stay valid.
+    for (let i = this.messages.length - 1; i >= 0; i -= 1) {
+      if (this.agentInstructionMessages.includes(this.messages[i] as SystemMessage)) {
+        this.messages.splice(i, 1);
+      }
+    }
+
+    if (insertAt === -1) {
+      // No stale block: instruction file appeared mid-session or init() never
+      // ran. Insert at the end of the leading run of system messages so it
+      // sits at the front of the context, before history.
+      insertAt = 0;
+      while (insertAt < this.messages.length && this.messages[insertAt].role === Role.system) {
+        insertAt += 1;
+      }
+    }
+
+    this.messages.splice(insertAt, 0, ...fresh);
+    this.agentInstructionMessages = fresh;
+  }
+
   /** Keeps the model instructions in sync with the credentials found for this request. */
   private syncWebToolsInstruction() {
     const instructionIndex = this.messages.findIndex(
