@@ -10,7 +10,7 @@ import {VisibleMessageProvider} from '../context/VisibleMessages';
 import {ToolCallsProvider} from '../context/ToolCalls';
 import {ToolCallUiProvider} from '../context/ToolCallUi';
 import {ReasoningUiProvider} from '../context/ReasoningUi';
-import {touchSession} from '@baby-panda/db';
+import {deleteSession, touchSession} from '@baby-panda/db';
 import App from '../app';
 import {startSession} from '../services/requests';
 import {SessionPicker} from './sessionPicker';
@@ -41,6 +41,11 @@ export function SessionGate({
 	onSessionOpened: (sessionId: string) => void;
 }) {
 	const [chosen, setChosen] = useState(sessionId);
+	// The picker's list is state so a deletion can drop its row without
+	// waiting for the host to re-read the directory.
+	const [pickerSessions, setPickerSessions] = useState<SessionSummary[]>(
+		sessions ?? [],
+	);
 
 	if (chosen !== null) {
 		return (
@@ -81,9 +86,14 @@ export function SessionGate({
 		setChosen(id);
 	};
 
+	const removeSession = async (id: string) => {
+		await deleteSession(id);
+		setPickerSessions(prev => prev.filter(s => s.id !== id));
+	};
+
 	return (
 		<SessionPicker
-			sessions={sessions ?? []}
+			sessions={pickerSessions}
 			loadError={loadError}
 			onOpen={open}
 			onNewSession={async () => {
@@ -91,6 +101,7 @@ export function SessionGate({
 				onSessionOpened(id);
 				setChosen(id);
 			}}
+			onDelete={removeSession}
 		/>
 	);
 }
