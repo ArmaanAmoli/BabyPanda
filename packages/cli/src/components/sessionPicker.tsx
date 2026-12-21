@@ -309,7 +309,7 @@ export function SessionPicker({
 				{pending === 'opening' && <Text dimColor>Opening session…</Text>}
 				{deleting && <Text dimColor>Deleting…</Text>}
 				{confirmDeleteId != null && (
-					<Text dimColor>Press ctrl+d again to confirm delete</Text>
+					<Text color={ERROR_TEXT}>Press ctrl+d again to confirm delete</Text>
 				)}
 				{pending == null && loadError == null && filtered.length === 0 && (
 					<Text dimColor>{`No sessions match “${search.text.trim()}”`}</Text>
