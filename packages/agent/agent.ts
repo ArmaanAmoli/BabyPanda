@@ -146,6 +146,13 @@ export class BabyPandaAgent extends EventEmitter {
   private userMessageQueue: QueuedUserMessage[] = [];
   protected messages: MessagesArray = [];
   /**
+   * Length of the system preamble at the front of this.messages (index 0).
+   * The preamble is rebuilt from source every turn, so its length is owned by
+   * the agent rather than guessed positionally. System messages are never
+   * persisted, so they carry no DB sequence — this is in-memory only.
+   */
+  private preambleLength = 0;
+  /**
    * The image window: which images are active, their data URLs, and the
    * selection/displacement rules that keep them within the active model's
    * caps. It reads the agent's message list and sequence maps through its
@@ -632,7 +639,7 @@ export class BabyPandaAgent extends EventEmitter {
     let count = 0;
     while (
       1 + count < this.messages.length &&
-      this.messages[1 + count].role === Role.system
+      this.messages[1 + count]?.role === Role.system
     ) {
       count += 1;
     }
