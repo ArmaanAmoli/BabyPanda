@@ -146,6 +146,12 @@ export class BabyPandaAgent extends EventEmitter {
   private userMessageQueue: QueuedUserMessage[] = [];
   protected messages: MessagesArray = [];
   /**
+   * The exact SystemMessage objects currently in this.messages that came from
+   * getAgentInstructions(). Tracked by object identity so the per-turn refresh
+   * can replace them without ever duplicating or misidentifying them.
+   */
+  private agentInstructionMessages: SystemMessage[] = [];
+  /**
    * The image window: which images are active, their data URLs, and the
    * selection/displacement rules that keep them within the active model's
    * caps. It reads the agent's message list and sequence maps through its
