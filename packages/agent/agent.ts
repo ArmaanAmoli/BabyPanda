@@ -593,86 +593,6 @@ export class BabyPandaAgent extends EventEmitter {
     this.preambleLength = preamble.length;
   }
 
-  /**
-   * Re-reads the skills from disk and updates the skills system message in
-   * place. A successful addSkill changes what getSkillsFiles() returns, so
-   * without this the new skill stays invisible to the model until the next
-   * compaction (or forever, when no skills existed at session start and the
-   * message was never added). The message is identified by its embedded
-   * SKILLS.md prefix.
-   */
-  private async syncSkillsInstruction() {
-    const prefix = await getSkillsInstructions();
-    const content = await this.buildSkillsInstruction();
-    const index = this.messages.findIndex(
-      (message) =>
-        message.role === Role.system &&
-        typeof message.content === 'string' &&
-        message.content.startsWith(prefix),
-    );
-    if (content === null) {
-      if (index !== -1) this.messages.splice(index, 1);
-      return;
-    }
-    const message: SystemMessage = { role: Role.system, content };
-    if (index === -1) {
-      this.messages.splice(this.messages[0]?.role === Role.system ? 1 : 0, 0, message);
-    } else {
-      this.messages[index] = message;
-    }
-  }
-
-  /**
-   * Re-reads AGENTS.md / BABYPANDA.md at the start of every loop iteration.
-   * Keeps the first system message (babypanda instructions), removes every
-   * subsequent system message, and replaces them with fresh instruction-file
-   * results so edits take effect without a session restart.
-   */
-  private async syncAgentInstructions(): Promise<void> {
-    let fresh: SystemMessage[];
-    try {
-      fresh = await getAgentInstructions();
-    } catch (err) {
-      void logError(
-        LogType.agent,
-        this.projectDirectoryName,
-        this.sessionId,
-        'failed to re-read AGENTS.md / BABYPANDA.md instructions; keeping previous',
-        err,
-      );
-      return;
-    }
-
-    // Count system messages after the first one (index 0); they are
-    // contiguous, so remove and replace them in a single splice.
-    let count = 0;
-    while (
-      1 + count < this.messages.length &&
-      this.messages[1 + count]?.role === Role.system
-    ) {
-      count += 1;
-    }
-    this.messages.splice(1, count, ...fresh);
-  }
-
-  /** Keeps the model instructions in sync with the credentials found for this request. */
-  private syncWebToolsInstruction() {
-    const instructionIndex = this.messages.findIndex(
-      (message) =>
-        message.role === Role.system && message.content === WEB_TOOLS_UNAVAILABLE_INSTRUCTION,
-    );
-    if (this.webToolsConfigured) {
-      if (instructionIndex !== -1) this.messages.splice(instructionIndex, 1);
-      return;
-    }
-    if (instructionIndex === -1) {
-      this.messages.splice(this.messages[0]?.role === Role.system ? 1 : 0, 0, {
-        role: Role.system,
-        content: WEB_TOOLS_UNAVAILABLE_INSTRUCTION,
-      });
-    }
-  }
-
   /** Re-reads the web credential and rebuilds the tool list for this request. */
   protected async refreshWebTools(): Promise<boolean> {
     try {
@@ -764,9 +684,6 @@ export class BabyPandaAgent extends EventEmitter {
       ...(pages !== undefined ? { pages } : {}),
     };
     this.emit(ContentType.tool_result, event);
-    if (call.name === 'addSkill' && success) {
-      await this.syncSkillsInstruction();
-    }
   }
 
   /**
