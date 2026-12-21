@@ -534,14 +534,13 @@ export class BabyPandaAgent extends EventEmitter {
       messageHistory.push(...(await this.getMessageHistory()));
     }
 
-    context.push(...messageHistory);
-    return context;
+    return [...preamble, ...messageHistory];
   }
 
   /**
    * Builds the skills system message (SKILLS.md instructions + the list of
    * model-visible skills), or null when no skill is visible to the model.
-   * Shared by createContext and syncSkillsInstruction so both always agree.
+   * Shared by createContext / buildSystemPreamble so both always agree.
    */
   private async buildSkillsInstruction(): Promise<string | null> {
     const listOfAvailableSkills = (await getSkillsFiles())
