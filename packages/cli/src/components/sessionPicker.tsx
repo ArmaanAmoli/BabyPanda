@@ -49,6 +49,13 @@ const FOOTER_HINTS =
 
 const SEARCH_PLACEHOLDER = 'Search sessions by name…';
 
+/**
+ * How long a delete confirmation stays armed. Deleting is destructive and
+ * one keystroke away from an accident, so the first ctrl+d only asks; if the
+ * user does not answer with a second ctrl+d in time, nothing happens.
+ */
+const DELETE_CONFIRM_MS = 3000;
+
 export interface SessionPickerProps {
 	/** Sessions of the current directory, most recently active first. */
 	sessions: readonly SessionSummary[];
@@ -90,6 +97,34 @@ export function SessionPicker({
 	);
 	const [deleting, setDeleting] = React.useState(false);
 	const [startError, setStartError] = React.useState<string | null>(null);
+	// The session the next ctrl+d would delete, or null when no confirmation
+	// is pending. The timer that disarms it lives in a ref: it must survive
+	// re-renders without re-arming itself.
+	const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(
+		null,
+	);
+	const confirmDeleteTimer = React.useRef<ReturnType<typeof setTimeout> | null>(
+		null,
+	);
+
+	const clearDeleteConfirmation = React.useCallback(() => {
+		if (confirmDeleteTimer.current != null) {
+			clearTimeout(confirmDeleteTimer.current);
+			confirmDeleteTimer.current = null;
+		}
+		setConfirmDeleteId(null);
+	}, []);
+
+	// A confirmation left armed when the screen goes away must not keep the
+	// process alive or fire into an unmounted component.
+	React.useEffect(
+		() => () => {
+			if (confirmDeleteTimer.current != null) {
+				clearTimeout(confirmDeleteTimer.current);
+			}
+		},
+		[],
+	);
 
 	const filtered = React.useMemo(
 		() => filterSessionsByQuery(sessions, search.text),
@@ -161,6 +196,22 @@ export function SessionPicker({
 		const session = filtered[selectedIndex];
 		if (!session) return;
 
+		if (confirmDeleteId !== session.id) {
+			// First tap on this session: arm the confirmation instead of
+			// deleting. A tap on a different session re-arms it there, so the
+			// confirmation always follows the highlight.
+			if (confirmDeleteTimer.current != null) {
+				clearTimeout(confirmDeleteTimer.current);
+			}
+			setConfirmDeleteId(session.id);
+			confirmDeleteTimer.current = setTimeout(() => {
+				confirmDeleteTimer.current = null;
+				setConfirmDeleteId(null);
+			}, DELETE_CONFIRM_MS);
+			return;
+		}
+
+		clearDeleteConfirmation();
 		setDeleting(true);
 		try {
 			await onDelete(session.id);
@@ -176,6 +227,12 @@ export function SessionPicker({
 	useInput((input, key) => {
 		const action = resolvePickerAction(input, key);
 		if (!action) return;
+
+		// Any key other than the confirming ctrl+d disarms a pending delete,
+		// and the key itself is then handled as usual.
+		if (action.kind !== 'delete-session' && confirmDeleteId != null) {
+			clearDeleteConfirmation();
+		}
 
 		switch (action.kind) {
 			case 'quit':
@@ -251,6 +308,9 @@ export function SessionPicker({
 				{pending === 'starting' && <Text dimColor>Starting session…</Text>}
 				{pending === 'opening' && <Text dimColor>Opening session…</Text>}
 				{deleting && <Text dimColor>Deleting…</Text>}
+				{confirmDeleteId != null && (
+					<Text dimColor>Press ctrl+d again to confirm delete</Text>
+				)}
 				{pending == null && loadError == null && filtered.length === 0 && (
 					<Text dimColor>{`No sessions match “${search.text.trim()}”`}</Text>
 				)}
