@@ -146,6 +146,13 @@ export class BabyPandaAgent extends EventEmitter {
   private userMessageQueue: QueuedUserMessage[] = [];
   protected messages: MessagesArray = [];
   /**
+   * Length of the system preamble at the front of this.messages (index 0).
+   * The preamble is rebuilt from source every turn, so its length is owned by
+   * the agent rather than guessed positionally. System messages are never
+   * persisted, so they carry no DB sequence — this is in-memory only.
+   */
+  private preambleLength = 0;
+  /**
    * The image window: which images are active, their data URLs, and the
    * selection/displacement rules that keep them within the active model's
    * caps. It reads the agent's message list and sequence maps through its
@@ -502,38 +509,9 @@ export class BabyPandaAgent extends EventEmitter {
   }
 
   private async createContext(): Promise<MessagesArray> {
-    const context: MessagesArray = [this.systemInstructions];
-
-    // Web tools are opt-in: without a saved Exa key they are not offered to
-    // the model at all, and it is told why so it does not invent a workaround.
     this.webToolsConfigured = await this.refreshWebTools();
-    if (!this.webToolsConfigured) {
-      context.push({
-        role: Role.system,
-        content: WEB_TOOLS_UNAVAILABLE_INSTRUCTION,
-      });
-    }
-
-    const memory = (await readFromMemory()) ?? null;
-
-    if (memory) {
-      context.push({ role: Role.system, content: memory });
-    }
-
-    //fetch AGENT.md | BABYPANDA.md and insert it in the context.
-    const instructions = await getAgentInstructions();
-    context.push(...instructions);
-
-    //fetch metadata of all SKILL.md in ./.babypanda folder
-
-    const skillsInstructionContent = await this.buildSkillsInstruction();
-    if (skillsInstructionContent !== null) {
-      const listOfAvailableSkillsWithInstructions: SystemMessage = {
-        role: Role.system,
-        content: skillsInstructionContent,
-      };
-      context.push(listOfAvailableSkillsWithInstructions);
-    }
+    const preamble = await this.buildSystemPreamble();
+    this.preambleLength = preamble.length;
 
     let summary: Awaited<ReturnType<typeof getMostRecentCompactionSummary>> | undefined = undefined;
     try {
@@ -556,14 +534,13 @@ export class BabyPandaAgent extends EventEmitter {
       messageHistory.push(...(await this.getMessageHistory()));
     }
 
-    context.push(...messageHistory);
-    return context;
+    return [...preamble, ...messageHistory];
   }
 
   /**
    * Builds the skills system message (SKILLS.md instructions + the list of
    * model-visible skills), or null when no skill is visible to the model.
-   * Shared by createContext and syncSkillsInstruction so both always agree.
+   * Shared by createContext / buildSystemPreamble so both always agree.
    */
   private async buildSkillsInstruction(): Promise<string | null> {
     const listOfAvailableSkills = (await getSkillsFiles())
@@ -578,50 +555,41 @@ export class BabyPandaAgent extends EventEmitter {
   }
 
   /**
-   * Re-reads the skills from disk and updates the skills system message in
-   * place. A successful addSkill changes what getSkillsFiles() returns, so
-   * without this the new skill stays invisible to the model until the next
-   * compaction (or forever, when no skills existed at session start and the
-   * message was never added). The message is identified by its embedded
-   * SKILLS.md prefix.
+   * Builds the leading system preamble: babypanda instructions, optional
+   * web-tools-unavailable notice, memory, AGENTS.md / BABYPANDA.md
+   * instructions, and skills. All messages are re-read from source every
+   * call, so edits take effect without a session restart.
    */
-  private async syncSkillsInstruction() {
-    const prefix = await getSkillsInstructions();
-    const content = await this.buildSkillsInstruction();
-    const index = this.messages.findIndex(
-      (message) =>
-        message.role === Role.system &&
-        typeof message.content === 'string' &&
-        message.content.startsWith(prefix),
-    );
-    if (content === null) {
-      if (index !== -1) this.messages.splice(index, 1);
-      return;
-    }
-    const message: SystemMessage = { role: Role.system, content };
-    if (index === -1) {
-      this.messages.splice(this.messages[0]?.role === Role.system ? 1 : 0, 0, message);
-    } else {
-      this.messages[index] = message;
-    }
-  }
-
-  /** Keeps the model instructions in sync with the credentials found for this request. */
-  private syncWebToolsInstruction() {
-    const instructionIndex = this.messages.findIndex(
-      (message) =>
-        message.role === Role.system && message.content === WEB_TOOLS_UNAVAILABLE_INSTRUCTION,
-    );
-    if (this.webToolsConfigured) {
-      if (instructionIndex !== -1) this.messages.splice(instructionIndex, 1);
-      return;
-    }
-    if (instructionIndex === -1) {
-      this.messages.splice(this.messages[0]?.role === Role.system ? 1 : 0, 0, {
+  private async buildSystemPreamble(): Promise<SystemMessage[]> {
+    const preamble: SystemMessage[] = [this.systemInstructions];
+    if (!this.webToolsConfigured) {
+      preamble.push({
         role: Role.system,
         content: WEB_TOOLS_UNAVAILABLE_INSTRUCTION,
       });
     }
+    const memory = await readFromMemory();
+    if (memory) {
+      preamble.push({ role: Role.system, content: memory });
+    }
+    preamble.push(...(await getAgentInstructions({ cwd: this.cwd })));
+    const skillsInstructionContent = await this.buildSkillsInstruction();
+    if (skillsInstructionContent !== null) {
+      preamble.push({ role: Role.system, content: skillsInstructionContent });
+    }
+    return preamble;
+  }
+
+  /**
+   * Rebuilds the leading system preamble in place each turn so edits to
+   * AGENTS.md / BABYPANDA.md (and memory / skills) take effect without a
+   * session restart. Owns the preamble via preambleLength instead of
+   * guessing positions.
+   */
+  private async refreshSystemPreamble(): Promise<void> {
+    const preamble = await this.buildSystemPreamble();
+    this.messages.splice(0, this.preambleLength, ...preamble);
+    this.preambleLength = preamble.length;
   }
 
   /** Re-reads the web credential and rebuilds the tool list for this request. */
@@ -715,9 +683,6 @@ export class BabyPandaAgent extends EventEmitter {
       ...(pages !== undefined ? { pages } : {}),
     };
     this.emit(ContentType.tool_result, event);
-    if (call.name === 'addSkill' && success) {
-      await this.syncSkillsInstruction();
-    }
   }
 
   /**
@@ -919,7 +884,10 @@ export class BabyPandaAgent extends EventEmitter {
       // Refresh both halves of the contract: the advertised tools and the
       // system instruction that previously told the model browsing was off.
       this.webToolsConfigured = await this.refreshWebTools();
-      this.syncWebToolsInstruction();
+      // Rebuild the system preamble from source every turn so edits to
+      // AGENTS.md / BABYPANDA.md (and memory / skills) take effect without
+      // a session restart.
+      await this.refreshSystemPreamble();
       // External MCP tools ride on the same per-turn refresh: a config change
       // made in another terminal, or a connect/disconnect from /mcp, applies
       // from the next turn on.
