@@ -509,38 +509,9 @@ export class BabyPandaAgent extends EventEmitter {
   }
 
   private async createContext(): Promise<MessagesArray> {
-    const context: MessagesArray = [this.systemInstructions];
-
-    // Web tools are opt-in: without a saved Exa key they are not offered to
-    // the model at all, and it is told why so it does not invent a workaround.
     this.webToolsConfigured = await this.refreshWebTools();
-    if (!this.webToolsConfigured) {
-      context.push({
-        role: Role.system,
-        content: WEB_TOOLS_UNAVAILABLE_INSTRUCTION,
-      });
-    }
-
-    const memory = (await readFromMemory()) ?? null;
-
-    if (memory) {
-      context.push({ role: Role.system, content: memory });
-    }
-
-    //fetch AGENT.md | BABYPANDA.md and insert it in the context.
-    const instructions = await getAgentInstructions();
-    context.push(...instructions);
-
-    //fetch metadata of all SKILL.md in ./.babypanda folder
-
-    const skillsInstructionContent = await this.buildSkillsInstruction();
-    if (skillsInstructionContent !== null) {
-      const listOfAvailableSkillsWithInstructions: SystemMessage = {
-        role: Role.system,
-        content: skillsInstructionContent,
-      };
-      context.push(listOfAvailableSkillsWithInstructions);
-    }
+    const preamble = await this.buildSystemPreamble();
+    this.preambleLength = preamble.length;
 
     let summary: Awaited<ReturnType<typeof getMostRecentCompactionSummary>> | undefined = undefined;
     try {
@@ -582,6 +553,32 @@ export class BabyPandaAgent extends EventEmitter {
       .join('\n');
     if (listOfAvailableSkills.length === 0) return null;
     return (await getSkillsInstructions()) + '\n' + listOfAvailableSkills;
+  }
+
+  /**
+   * Builds the leading system preamble: babypanda instructions, optional
+   * web-tools-unavailable notice, memory, AGENTS.md / BABYPANDA.md
+   * instructions, and skills. All messages are re-read from source every
+   * call, so edits take effect without a session restart.
+   */
+  private async buildSystemPreamble(): Promise<SystemMessage[]> {
+    const preamble: SystemMessage[] = [this.systemInstructions];
+    if (!this.webToolsConfigured) {
+      preamble.push({
+        role: Role.system,
+        content: WEB_TOOLS_UNAVAILABLE_INSTRUCTION,
+      });
+    }
+    const memory = await readFromMemory();
+    if (memory) {
+      preamble.push({ role: Role.system, content: memory });
+    }
+    preamble.push(...(await getAgentInstructions({ cwd: this.cwd })));
+    const skillsInstructionContent = await this.buildSkillsInstruction();
+    if (skillsInstructionContent !== null) {
+      preamble.push({ role: Role.system, content: skillsInstructionContent });
+    }
+    return preamble;
   }
 
   /**
