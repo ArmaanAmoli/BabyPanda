@@ -885,10 +885,10 @@ export class BabyPandaAgent extends EventEmitter {
       // Refresh both halves of the contract: the advertised tools and the
       // system instruction that previously told the model browsing was off.
       this.webToolsConfigured = await this.refreshWebTools();
-      this.syncWebToolsInstruction();
-      // Instruction files can be edited mid-session; re-read them so the
-      // change applies from the next request instead of the next session.
-      await this.syncAgentInstructions();
+      // Rebuild the system preamble from source every turn so edits to
+      // AGENTS.md / BABYPANDA.md (and memory / skills) take effect without
+      // a session restart.
+      await this.refreshSystemPreamble();
       // External MCP tools ride on the same per-turn refresh: a config change
       // made in another terminal, or a connect/disconnect from /mcp, applies
       // from the next turn on.
