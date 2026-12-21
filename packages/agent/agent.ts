@@ -528,6 +528,7 @@ export class BabyPandaAgent extends EventEmitter {
 
     //fetch AGENT.md | BABYPANDA.md and insert it in the context.
     const instructions = await getAgentInstructions();
+    this.agentInstructionMessages = instructions;
     context.push(...instructions);
 
     //fetch metadata of all SKILL.md in ./.babypanda folder
