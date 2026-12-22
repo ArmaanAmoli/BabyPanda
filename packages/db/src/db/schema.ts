@@ -1,14 +1,55 @@
-import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { type ColumnBaseConfig, type ColumnType, type TableConfig } from 'drizzle-orm';
+import {
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+  type SQLiteColumn,
+  type SQLiteTableWithColumns,
+} from 'drizzle-orm/sqlite-core';
 import { Role, ReasoningEffort, type ApiKeyType } from '@baby-panda/types';
 
-export const Session = sqliteTable(
+// `parent_session_id` references `session_id` on the same table
+// (self-referential foreign key with ON DELETE CASCADE).
+// Because `Session` references itself inside its own initializer, TypeScript
+// cannot infer its type (circular reference). We annotate it explicitly with
+// precise column types so `db.select().from(Session)` etc. keep their
+// inferred value types downstream (methods.ts, agent.ts).
+type SessionColumn<TData, TNotNull extends boolean = false, THasDefault extends boolean = false> = SQLiteColumn<
+  ColumnBaseConfig<ColumnType> & {
+    notNull: TNotNull;
+    hasDefault: THasDefault;
+    data: TData;
+    generated: undefined;
+    identity: undefined;
+  }
+>;
+export const Session: SQLiteTableWithColumns<
+  TableConfig<
+    {
+      id: SessionColumn<string, true, false>;
+      createdAt: SessionColumn<number, true, true>;
+      parentSessionId: SessionColumn<string | null>;
+      messagesCount: SessionColumn<number, true, true>;
+      tokensInContextWindow: SessionColumn<number, true, true>;
+      projectDirectory: SessionColumn<string, true, false>;
+      lastActiveAt: SessionColumn<number | null>;
+      name: SessionColumn<string, true, true>;
+      provider: SessionColumn<string | null>;
+      model: SessionColumn<string | null>;
+      reasoningEffort: SessionColumn<ReasoningEffort | null>;
+      mcpServers: SessionColumn<string | null>;
+    }
+  >
+> = sqliteTable(
   'session',
   {
     id: text('session_id').primaryKey(),
     createdAt: integer('created_at')
       .$defaultFn(() => Date.now())
       .notNull(),
-    parentSessionId: text('parent_session_id'),
+    parentSessionId: text('parent_session_id')
+      .references(() => Session.id, { onDelete: 'cascade' }),
     messagesCount: integer('messages_count').default(0).notNull(),
     tokensInContextWindow: integer('tokens_in_context_window').default(0).notNull(),
     projectDirectory: text('project_directory').notNull(),
