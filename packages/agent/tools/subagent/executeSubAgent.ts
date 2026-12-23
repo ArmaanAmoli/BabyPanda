@@ -111,9 +111,6 @@ export async function executeSubAgentCall({
     // Import lazily: the subagent extends the base agent, so a static import
     // would evaluate the subclass before the base class binding is initialized.
     const { BabyPandaSubAgent } = await import('./main');
-    // A subagent owns its session row, with this agent's session stored as its
-    // parent.
-    const subAgentSessionId = await createSession(parent.sessionId);
     const selectedModel = args.data.model;
     const selectedEffort = args.data.reasoningEffort;
 
@@ -146,6 +143,11 @@ export async function executeSubAgentCall({
       );
       return;
     }
+
+    // A subagent owns its session row, with this agent's session stored as its
+    // parent. Created only after model validation passes so a failed validation
+    // never leaks a session row.
+    const subAgentSessionId = await createSession(parent.sessionId);
 
     const subagent = new BabyPandaSubAgent({
       parent,
