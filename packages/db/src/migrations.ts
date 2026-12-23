@@ -321,4 +321,30 @@ export const migrations: Migration[] = [
     statements: [],
     run: migrateImageDataUrlsToBlobs,
   },
+  {
+    name: '20261222011317_cascade_for_child_sessions_if_parent_deletes',
+    statements: [
+      `PRAGMA foreign_keys=OFF;`,
+      `CREATE TABLE \`__new_session\` (
+\t\`session_id\` text PRIMARY KEY,
+\t\`created_at\` integer NOT NULL,
+\t\`parent_session_id\` text,
+\t\`messages_count\` integer DEFAULT 0 NOT NULL,
+\t\`tokens_in_context_window\` integer DEFAULT 0 NOT NULL,
+\t\`project_directory\` text NOT NULL,
+\t\`last_active_at\` integer,
+\t\`name\` text DEFAULT 'untitled' NOT NULL,
+\t\`provider\` text,
+\t\`model\` text,
+\t\`reasoning_effort\` text,
+\t\`mcp_servers\` text,
+\tCONSTRAINT \`fk_session_parent_session_id_session_session_id_fk\` FOREIGN KEY (\`parent_session_id\`) REFERENCES \`session\`(\`session_id\`) ON DELETE CASCADE
+);`,
+      `INSERT INTO \`__new_session\`(\`session_id\`, \`created_at\`, \`parent_session_id\`, \`messages_count\`, \`tokens_in_context_window\`, \`project_directory\`, \`last_active_at\`, \`name\`, \`provider\`, \`model\`, \`reasoning_effort\`, \`mcp_servers\`) SELECT \`session_id\`, \`created_at\`, \`parent_session_id\`, \`messages_count\`, \`tokens_in_context_window\`, \`project_directory\`, \`last_active_at\`, \`name\`, \`provider\`, \`model\`, \`reasoning_effort\`, \`mcp_servers\` FROM \`session\`;`,
+      `DROP TABLE \`session\`;`,
+      `ALTER TABLE \`__new_session\` RENAME TO \`session\`;`,
+      `CREATE UNIQUE INDEX \`session_project_directory_name_unique\` ON \`session\` (\`project_directory\`, \`name\`);`,
+      `PRAGMA foreign_keys=ON;`,
+    ],
+  },
 ];

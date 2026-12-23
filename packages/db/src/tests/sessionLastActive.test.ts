@@ -15,6 +15,11 @@ const repoRoot = path.resolve(import.meta.dir, '../../../..');
 const moduleUrl = (relative: string) => pathToFileURL(path.join(repoRoot, relative)).href;
 
 const MIGRATION_NAME = '20261129133300_session_last_active';
+// The cascade migration rebuilds the `session` table and selects every current
+// column, including `last_active_at`. It assumes a fully migrated database, so
+// it cannot run in this test's setup (which deliberately omits
+// `session_last_active` and therefore has no `last_active_at` column yet).
+const CASCADE_MIGRATION_NAME = '20261222011317_cascade_for_child_sessions_if_parent_deletes';
 
 interface SessionRow {
   id: string;
@@ -73,7 +78,7 @@ describe('last_active_at', () => {
         // what an older binary left behind: a session table with no
         // last_active_at column.
         for (const migration of migrations) {
-          if (migration.name === ${JSON.stringify(MIGRATION_NAME)}) continue;
+          if (migration.name === ${JSON.stringify(MIGRATION_NAME)} || migration.name === ${JSON.stringify(CASCADE_MIGRATION_NAME)}) continue;
           for (const statement of migration.statements) {
             db.run(statement);
           }
