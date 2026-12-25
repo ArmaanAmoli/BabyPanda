@@ -16,10 +16,12 @@ import {
 	CompactionEventPayloadSchema,
 	SubAgentEventSchema,
 	McpStatusPayloadSchema,
+	BackgroundProcessListPayloadSchema,
 	WsToolCallRequestSchema,
 	WsToolResultEventSchema,
 } from '@baby-panda/types';
 import {useMcp} from './McpContext';
+import {useBackgroundProcesses} from './BackgroundProcessContext';
 import usePendingPermissionMessages from '../hooks/usePendingPermissionMessages';
 import {useToolCalls} from '../hooks/useToolCalls';
 import {takePendingSkillMessage} from '../utils/pendingSkillMessages';
@@ -52,6 +54,7 @@ export function SocketProvider({children}: ReactChildPropInterface) {
 	const {clearToolCalls} = useToolCalls();
 	const {ingest: ingestSubAgentEvent} = useSubAgents();
 	const mcp = useMcp();
+	const backgroundProcesses = useBackgroundProcesses();
 	useEffect(() => {
 		let isMounted = true;
 		const url = new URL(`ws://localhost:${getServerPort()}/ws`);
@@ -150,7 +153,7 @@ export function SocketProvider({children}: ReactChildPropInterface) {
 								? `skill loaded: ${skillPayload.name}`
 								: `skill failed to load: ${skillPayload.name}${
 										skillPayload.error ? ` (${skillPayload.error})` : ''
-									}`;
+								  }`;
 							messageContext.lastRole.current = Role.skill;
 							messageContext.setMessageHistory(prev => [
 								...prev,
@@ -254,6 +257,27 @@ export function SocketProvider({children}: ReactChildPropInterface) {
 									sessionId,
 									`invalid mcp payload: ${JSON.stringify(payload)}`,
 									parsedStatus.error,
+								);
+							}
+							break;
+						}
+						case WsEventTypes.background: {
+							// The full background-process list, pushed on open
+							// and after every register/unregister/kill: the
+							// /background-process menu renders exactly this.
+							const parsedProcesses =
+								BackgroundProcessListPayloadSchema.safeParse(payload);
+							if (parsedProcesses.success) {
+								backgroundProcesses.setProcesses(
+									parsedProcesses.data.processes,
+								);
+							} else {
+								await logError(
+									LogType.cli,
+									projectName,
+									sessionId,
+									`invalid background payload: ${JSON.stringify(payload)}`,
+									parsedProcesses.error,
 								);
 							}
 							break;

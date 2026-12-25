@@ -61,7 +61,12 @@ import {parseMcpCommand} from './utils/commands/mcpCommand';
 import {getSkillsFiles, loadMcpServers} from '@baby-panda/utils';
 import type {SkillFile, ConfiguredMcpServer} from '@baby-panda/utils';
 import {McpMenu, TOOL_ROWS, type McpMenuRow} from './components/mcpMenu';
+import {
+	BackgroundProcessMenu,
+	ExitConfirmBox,
+} from './components/backgroundProcessMenu';
 import {useMcp} from './context/McpContext';
+import {useBackgroundProcesses} from './context/BackgroundProcessContext';
 import {splitSkillInvocation} from './utils/skillInvocation';
 import {enqueuePendingSkillMessage} from './utils/pendingSkillMessages';
 import {useSettings} from './hooks/useSettings';
@@ -94,6 +99,10 @@ const SLASH_COMMANDS: {name: string; description: string}[] = [
 	{
 		name: 'mcp',
 		description: 'manage external MCP servers (add, remove, connect)',
+	},
+	{
+		name: 'background-process',
+		description: 'list and manage background shell processes',
 	},
 	{
 		name: 'bypass',
@@ -158,6 +167,17 @@ export default function App() {
 	const [mcpDetailName, setMcpDetailName] = useState<string | null>(null);
 	const [mcpConfig, setMcpConfig] = useState<ConfiguredMcpServer[]>([]);
 	const mcp = useMcp();
+	const backgroundProcesses = useBackgroundProcesses();
+	// `/background-process`: the interactive process list, owned by the
+	// keyboard while it is open.
+	const [backgroundMenuOpen, setBackgroundMenuOpen] = useState(false);
+	// Exit confirmation when the user presses Ctrl+C with processes still
+	// running.
+	const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+	// Set when "Close and exit" chose killAll: exit only once the agent
+	// pushes the empty list, so stopServer() cannot run before the WS message
+	// is sent.
+	const [pendingExitAfterKill, setPendingExitAfterKill] = useState(false);
 	// const [webKeyPromptDismissed, setWebKeyPromptDismissed] = useState(false);
 	// `/api-key` flow: which credential is being changed — a model provider
 	// name (e.g. Nvidia) or EXA_PROVIDER. `null` = no key-change box open.
@@ -271,7 +291,7 @@ export default function App() {
 		keyChangeTarget != null && keyChangeTarget !== EXA_PROVIDER
 			? settings.providers.providers.find(
 					provider => provider.provider === keyChangeTarget,
-				)
+			  )
 			: undefined;
 	// The change box only makes sense once the mandatory provider setup is
 	// done, so it never competes with the first-run provider prompt.
@@ -464,26 +484,43 @@ export default function App() {
 			1,
 	);
 	const providerMenuHeight =
-		showProviderMenu && !permissionPending
+		showProviderMenu &&
+		!permissionPending &&
+		!backgroundMenuOpen &&
+		!exitConfirmOpen
 			? getSlashMenuHeight(providerItems, menuWidth, menuLimit)
 			: 0;
 	const modelMenuHeight =
-		showModelMenu && !permissionPending
+		showModelMenu &&
+		!permissionPending &&
+		!backgroundMenuOpen &&
+		!exitConfirmOpen
 			? getSlashMenuHeight(modelItems, menuWidth, menuLimit)
 			: 0;
 	const effortMenuHeight =
-		showEffortMenu && !permissionPending
+		showEffortMenu &&
+		!permissionPending &&
+		!backgroundMenuOpen &&
+		!exitConfirmOpen
 			? getSlashMenuHeight(effortItems, menuWidth, menuLimit)
 			: 0;
 	const keyMenuHeight =
-		showKeyMenu && !permissionPending
+		showKeyMenu && !permissionPending && !backgroundMenuOpen && !exitConfirmOpen
 			? getSlashMenuHeight(keyMenuItems, menuWidth, menuLimit)
 			: 0;
-	const slashMenuVisible = showSlashMenu && !permissionPending;
+	const slashMenuVisible =
+		showSlashMenu &&
+		!permissionPending &&
+		!backgroundMenuOpen &&
+		!exitConfirmOpen;
 	const slashMenuHeight = slashMenuVisible
 		? getSlashMenuHeight(slashItems, menuWidth, menuLimit)
 		: 0;
-	const mcpMenuVisible = mcpMenuOpen && !permissionPending;
+	const mcpMenuVisible =
+		mcpMenuOpen &&
+		!permissionPending &&
+		!backgroundMenuOpen &&
+		!exitConfirmOpen;
 	// The detail view is taller: header, target, up to five tool rows and the
 	// hint line. The list is its rows plus the hint.
 	const mcpDetailRow =
@@ -496,12 +533,12 @@ export default function App() {
 			: Math.min(
 					3 + Math.min(mcpDetailRow.tools?.length ?? 0, TOOL_ROWS) + 1,
 					menuLimit,
-				)
+			  )
 		: 0;
 	// The menu is the last thing above the status bar, so it is the one that
 	// owes the gap.
 	const slashMenuGap = slashMenuVisible ? GAP_MENU_STATUS_BAR : 0;
-	const bottomHeight =
+	const fixedBottomRows =
 		setupMenuHeight +
 		providerMenuHeight +
 		modelMenuHeight +
@@ -510,13 +547,41 @@ export default function App() {
 		slashMenuHeight +
 		mcpMenuHeight +
 		slashMenuGap +
-		statusHeight +
 		respondingRowHeight +
-		promptHeight +
 		activityHeight +
 		setupBoxHeight +
 		webKeyPromptHeight +
 		changeKeyHeight;
+
+	// Cap a panel so the chat area keeps a few rows even when the terminal
+	// is short and a panel asks for more rows than are left.
+	const overlayRoom = Math.max(2, rows - fixedBottomRows - 4);
+
+	const backgroundMenuHeight = backgroundMenuOpen
+		? Math.min(
+				// top rule + air row + process rows (at least one) + gap +
+				// hint line + bottom rule
+				5 + Math.max(1, backgroundProcesses.processes.length),
+				overlayRoom,
+		  )
+		: 0;
+	const exitConfirmHeight = exitConfirmOpen
+		? Math.min(
+				// top rule + air row + subtitle + two options + gap +
+				// hint line + bottom rule
+				8,
+				overlayRoom,
+		  )
+		: 0;
+	const overlayOpen = backgroundMenuOpen || exitConfirmOpen;
+	const overlayHeight = backgroundMenuHeight + exitConfirmHeight;
+	// When an overlay is open it replaces the prompt box and the status bar
+	// in the bottom section, so bottomHeight grows by the panel's height
+	// instead of by those two. The chat formula below stays the same and
+	// returns to normal as soon as the overlay closes.
+	const bottomHeight =
+		fixedBottomRows +
+		(overlayOpen ? overlayHeight : promptHeight + statusHeight);
 	const chatHeight = Math.max(1, rows - bottomHeight - GAP_CHAT_BOX_PROMPT_BOX);
 
 	useEffect(() => {
@@ -822,6 +887,19 @@ export default function App() {
 				setSlashMenuOpen(false);
 				return;
 			}
+			if (token === 'background-process') {
+				setPrompt(textValue(''));
+				setIsCommand(false);
+				setSlashMenuOpen(false);
+				setBackgroundMenuOpen(true);
+				socket?.send(
+					JSON.stringify({
+						eventType: WsEventTypes.background,
+						action: 'list',
+					}),
+				);
+				return;
+			}
 			try {
 				const setting = executeCommand(promptText(prompt));
 				const wsMessage: WsEventMessage = {
@@ -936,6 +1014,16 @@ export default function App() {
 		};
 	}, [mcpServers]);
 
+	// Exit was deferred while background processes were still running: once
+	// the agent pushes the empty list after killAll, actually leave. This
+	// avoids stopServer() running before process.exit() and dropping the
+	// fire-and-forget killAll WS message.
+	useEffect(() => {
+		if (pendingExitAfterKill && backgroundProcesses.processes.length === 0) {
+			exit();
+		}
+	}, [pendingExitAfterKill, backgroundProcesses.processes.length, exit]);
+
 	useInput((_input, key) => {
 		// Ctrl+C is handled here rather than left to Ink's `exitOnCtrlC`,
 		// which compares the raw chunk with `input === '\x03'`. That misses
@@ -945,6 +1033,17 @@ export default function App() {
 		// `useInput` parses the keypress either way, so both arrive here as
 		// ctrl + c.
 		if (key.ctrl && _input === 'c') {
+			// With processes still running, ask before closing them: a bare
+			// exit() would kill the server before the killAll WS message is
+			// sent, dropping it. Defer the real exit until the empty list is
+			// pushed back.
+			if (backgroundProcesses.processes.length > 0 && !pendingExitAfterKill) {
+				// Close any open background-process list so only the exit
+				// confirmation owns the keyboard.
+				setBackgroundMenuOpen(false);
+				setExitConfirmOpen(true);
+				return;
+			}
 			exit();
 			return;
 		}
@@ -952,12 +1051,17 @@ export default function App() {
 		// unnamed keypress, so `key.ctrl` is false and the check above misses
 		// it. The ETX byte is unambiguous wherever it appears.
 		if (_input.includes('\u0003')) {
+			if (backgroundProcesses.processes.length > 0 && !pendingExitAfterKill) {
+				setBackgroundMenuOpen(false);
+				setExitConfirmOpen(true);
+				return;
+			}
 			exit();
 			return;
 		}
-		// The /mcp menu owns the keyboard while it is open (it handles its own
-		// escape), exactly like the slash menu owns up/down/enter.
-		if (mcpMenuOpen) {
+		// The /mcp menu, the /background-process list and the exit
+		// confirmation each own the keyboard while open.
+		if (mcpMenuOpen || backgroundMenuOpen || exitConfirmOpen) {
 			return;
 		}
 		if (key.tab) {
@@ -1163,7 +1267,9 @@ export default function App() {
 										})
 										.catch(error => {
 											showClipboardStatus(
-												`Could not save ${changeKeyProvider.provider} key: ${String(error)}`,
+												`Could not save ${
+													changeKeyProvider.provider
+												} key: ${String(error)}`,
 											);
 										});
 								}}
@@ -1303,14 +1409,21 @@ export default function App() {
 					{!needsProviderKey &&
 						!showWebKeyPrompt &&
 						!showChangeKeyBox &&
-						!permissionPending && (
+						!permissionPending &&
+						!backgroundMenuOpen &&
+						!exitConfirmOpen && (
 							<Box height={promptHeight} width="100%">
 								<PromptBox
 									placeholder={'Write a message... '}
 									value={prompt}
 									onChange={onChange}
 									onSubmit={onSubmit}
-									active={focus === 'PromptBox' && !mcpMenuOpen}
+									active={
+										focus === 'PromptBox' &&
+										!mcpMenuOpen &&
+										!backgroundMenuOpen &&
+										!exitConfirmOpen
+									}
 									maxHeight={promptHeight}
 									menuOpen={showSlashMenu || mcpMenuOpen}
 									onStatus={showClipboardStatus}
@@ -1369,20 +1482,55 @@ export default function App() {
 							/>
 						</Box>
 					)}
-					{!needsProviderKey && !showWebKeyPrompt && !showChangeKeyBox && (
-						<Box height={statusHeight}>
-							<StatusBar
-								sessionId={sessionId}
-								sessionName={sessionName}
-								provider={settings.model.provider}
-								model={settings.model.model}
-								reasoningEffort={settings.model.reasoningEffort}
-								contextWindow={settings.model.contextWindow}
-								contextWindowUsed={settings.model.contextWindowUsed}
-								webSearchOff={webKeyConfigured === false}
+					{backgroundMenuOpen && (
+						<Box width="100%">
+							<BackgroundProcessMenu
+								isOpen
+								onClose={() => setBackgroundMenuOpen(false)}
 							/>
 						</Box>
 					)}
+					{exitConfirmOpen && (
+						<Box width="100%">
+							<ExitConfirmBox
+								isOpen
+								processCount={backgroundProcesses.processes.length}
+								onCloseAndExit={() => {
+									setExitConfirmOpen(false);
+									setPendingExitAfterKill(true);
+									socket?.send(
+										JSON.stringify({
+											eventType: WsEventTypes.background,
+											action: 'killAll',
+										}),
+									);
+								}}
+								onExitAnyway={() => {
+									setExitConfirmOpen(false);
+									exit();
+								}}
+								onCancel={() => setExitConfirmOpen(false)}
+							/>
+						</Box>
+					)}
+					{!needsProviderKey &&
+						!showWebKeyPrompt &&
+						!showChangeKeyBox &&
+						!backgroundMenuOpen &&
+						!exitConfirmOpen && (
+							<Box height={statusHeight}>
+								<StatusBar
+									sessionId={sessionId}
+									sessionName={sessionName}
+									provider={settings.model.provider}
+									model={settings.model.model}
+									reasoningEffort={settings.model.reasoningEffort}
+									contextWindow={settings.model.contextWindow}
+									contextWindowUsed={settings.model.contextWindowUsed}
+									webSearchOff={webKeyConfigured === false}
+								/>
+							</Box>
+						)}
 				</Box>
 			</Box>
 			{/* Anchored to the top-right corner like the clipboard toast, but

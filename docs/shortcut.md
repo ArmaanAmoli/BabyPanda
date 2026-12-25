@@ -13,7 +13,7 @@ Active everywhere, regardless of focus.
 | -------- | ----------------------------------------------------------------- |
 | `Tab`    | Switch focus between the chat area and the prompt box             |
 | `Esc`    | Close the slash menu if it is open; otherwise drop focus entirely |
-| `Ctrl+C` | Exit BabyPanda                                                    |
+| `Ctrl+C` | Exit BabyPanda — asks first if background processes are running   |
 
 ## Prompt box
 
@@ -185,17 +185,18 @@ Shown when the agent asks to run a tool.
 
 Typed into the prompt box and submitted with `Enter`.
 
-| Command                | Effect                                     |
-| ---------------------- | ------------------------------------------ |
-| `/provider`            | Switch provider                            |
-| `/model`               | Switch model                               |
-| `/efforts`             | Set reasoning effort                       |
-| `/api-key`             | Change the saved Nvidia or Exa API key     |
-| `/web-api-keys`        | Add or change the Exa key for web search   |
-| `/rename-session`      | Rename this session                        |
-| `/mcp`                 | Manage external MCP servers (see below)    |
-| `/bypass`              | Toggle shell permission bypass (see below) |
-| `/<skill-name> <args>` | Activate a skill, with optional arguments  |
+| Command                | Effect                                                 |
+| ---------------------- | ------------------------------------------------------ |
+| `/provider`            | Switch provider                                        |
+| `/model`               | Switch model                                           |
+| `/efforts`             | Set reasoning effort                                   |
+| `/api-key`             | Change the saved Nvidia or Exa API key                 |
+| `/web-api-keys`        | Add or change the Exa key for web search               |
+| `/rename-session`      | Rename this session                                    |
+| `/mcp`                 | Manage external MCP servers (see below)                |
+| `/background-process`  | List and manage background shell processes (see below) |
+| `/bypass`              | Toggle shell permission bypass (see below)             |
+| `/<skill-name> <args>` | Activate a skill, with optional arguments              |
 
 ### `/mcp`
 
@@ -213,6 +214,37 @@ a bare `/mcp` (or `/mcp list`) opens the menu.
 | `c`       | Connect or disconnect the selected server    |
 | `x`       | Remove the selected server from its config   |
 | `Esc`     | Back from the details, or close the menu     |
+
+### `/background-process`
+
+Opens the list of the session's running background shells: a header with the
+count (`Background processes (2)`) and one row per process — its name when
+the model gave it one (for example `dev-server` or `build`), its pid, and its
+command, each truncated to fit. With nothing running it says "No
+background processes running."
+
+| Key                     | Action                |
+| ----------------------- | --------------------- |
+| `↑` / `↓`, or `j` / `k` | Move the selection    |
+| `c`                     | Kill the selected one |
+| `Esc`                   | Close the list        |
+
+The list updates itself: after a kill the agent pushes the new list, so the
+row disappears on its own.
+
+While background processes are still running, `Ctrl+C` no longer exits at
+once. It opens a confirmation that names the count and asks "Close them
+before exiting?", with two options: **Close and exit**, which kills every
+background shell and then exits, and **Exit anyway**, which exits immediately
+and leaves them running.
+
+| Key                     | Action                     |
+| ----------------------- | -------------------------- |
+| `↑` / `↓`, or `j` / `k` | Choose the option          |
+| `Enter`                 | Confirm the selection      |
+| `Esc`                   | Cancel and stay in the app |
+
+With nothing running, `Ctrl+C` exits as before.
 
 ### `/bypass`
 
