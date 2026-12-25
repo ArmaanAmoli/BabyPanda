@@ -169,6 +169,12 @@ export const baseTools: ModelTool[] = [
             description:
               'The process id of a background shell that is already running, exactly as an earlier shell call returned it. Leave this out to start a new command. Set it to write the command to that running process instead of starting a new one; isAsync is ignored then.',
           },
+          name: {
+            type: 'string',
+            maxLength: 40,
+            description:
+              'Short human-readable name for a background process, shown in the /background-process list so the user can tell processes apart (for example "dev-server", "build", "test-runner"). Only background spawns (isAsync: true) use it; a name on any other shell call is ignored.',
+          },
         },
         required: ['command'],
         additionalProperties: false,

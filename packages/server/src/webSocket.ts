@@ -107,6 +107,12 @@ const websocketHandler = (c: Context, next: Next) => {
           const msg: WsCommonMessage = { eventType: WsEventTypes.mcp, payload };
           ws.send(JSON.stringify(msg));
         };
+        // Background shell process list pushes: emitted by the agent whenever
+        // a process is registered, unregistered or killed, plus once on open.
+        const onBackgroundProcesses = (event: unknown) => {
+          const msg: WsCommonMessage = { eventType: WsEventTypes.background, payload: event };
+          ws.send(JSON.stringify(msg));
+        };
         // Context updates may be stale relative to a bypass toggle, so the
         // payload drops bypassPermissions; bypass state is synchronized
         // only on connect and on explicit toggle acks.
@@ -137,6 +143,7 @@ const websocketHandler = (c: Context, next: Next) => {
           babyPanda.off('error', onError);
           babyPanda.off('context-update', onContextUpdate);
           babyPanda.off(WsEventTypes.subagent, onSubAgentEvent);
+          babyPanda.off(WsEventTypes.background, onBackgroundProcesses);
         };
 
         // content, reasoning and the dedicated error stream all travel as
@@ -162,6 +169,7 @@ const websocketHandler = (c: Context, next: Next) => {
         babyPanda.on('error', onError);
         babyPanda.on('context-update', onContextUpdate);
         babyPanda.on(WsEventTypes.subagent, onSubAgentEvent);
+        babyPanda.on(WsEventTypes.background, onBackgroundProcesses);
 
         // init() restores the model settings persisted on the session row;
         // wait for it so the initial setting payload carries the restored
@@ -179,6 +187,12 @@ const websocketHandler = (c: Context, next: Next) => {
           JSON.stringify({
             eventType: WsEventTypes.mcp,
             payload: { servers: babyPanda.getMcpStatuses() },
+          }),
+        );
+        ws.send(
+          JSON.stringify({
+            eventType: WsEventTypes.background,
+            payload: { processes: babyPanda.getBackgroundShellProcesses() },
           }),
         );
       },
@@ -304,6 +318,32 @@ const websocketHandler = (c: Context, next: Next) => {
                 }),
               );
             }
+          }
+          break;
+          case WsEventTypes.background: {
+            const agent = agentStore.get(sessionId);
+            switch (parse.action) {
+              case 'list': {
+                wsCollection.get(sessionId)?.send(
+                  JSON.stringify({
+                    eventType: WsEventTypes.background,
+                    payload: { processes: agent?.getBackgroundShellProcesses() ?? [] },
+                  }),
+                );
+                break;
+              }
+              case 'kill': {
+                if (parse.processId !== undefined) {
+                  agent?.killBackgroundShellProcess(parse.processId);
+                }
+                break;
+              }
+              case 'killAll': {
+                agent?.killAllBackgroundShellProcesses();
+                break;
+              }
+            }
+            break;
           }
         }
       },

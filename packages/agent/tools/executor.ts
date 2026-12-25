@@ -600,6 +600,9 @@ export class ToolExecutor {
         logFilePath: rawResult.logFilePath,
         kill: rawResult.kill,
         write: rawResult.write,
+        pid: rawResult.pid,
+        command: parsed.data.command,
+        name: parsed.data.name,
       });
       if (rawResult.exited) {
         // The command finished before it could be registered.

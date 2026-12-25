@@ -294,6 +294,7 @@ export const WsEventTypeSchema = z.enum([
   'compaction',
   'subagent',
   'mcp',
+  'background',
 ]);
 
 export const WsEventTypes = WsEventTypeSchema.enum;
@@ -416,6 +417,11 @@ export const WsEventMessageSchema = z.discriminatedUnion('eventType', [
     config: McpServerConfigSchema.optional(),
     force: z.boolean().optional(),
   }),
+  BaseSchema.extend({
+    eventType: z.literal(WsEventTypeSchema.enum.background),
+    action: z.enum(['list', 'kill', 'killAll']),
+    processId: z.string().optional(),
+  }),
 ]);
 
 /**
@@ -459,6 +465,32 @@ export const WsCommonMessageSchema = z.object({
 
 export type WsCommonMessage = z.infer<typeof WsCommonMessageSchema>;
 
+/** Strips control characters so a rendered name can never break a row. */
+const stripControlChars = (value: string): string =>
+  value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+
+export const BackgroundProcessSchema = z.object({
+  processId: z.string(),
+  pid: z.number(),
+  command: z.string(),
+  logFilePath: z.string(),
+  /**
+   * Short human-readable name the model gave a background process, for
+   * example "dev-server" or "build". Absent for unnamed processes and for
+   * rows written before the field existed, so the payload stays
+   * backward-compatible.
+   */
+  name: z.string().max(40).transform(stripControlChars).optional(),
+});
+
+export type BackgroundProcess = z.infer<typeof BackgroundProcessSchema>;
+
+export const BackgroundProcessListPayloadSchema = z.object({
+  processes: z.array(BackgroundProcessSchema),
+});
+
+export type BackgroundProcessListPayload = z.infer<typeof BackgroundProcessListPayloadSchema>;
+
 export const ShellCallSchema = z.object({
   command: z.string().min(1),
   timeout: z.number().int().positive().max(600_000).default(120000).optional(),
@@ -474,6 +506,17 @@ export const ShellCallSchema = z.object({
    * with a made-up value instead of leaving it out.
    */
   processId: z.string().min(1).optional(),
+  /**
+   * Short human-readable name for a background process, shown in the
+   * `/background-process` list so the user can tell processes apart (for
+   * example "dev-server", "build", "test-runner"). Only background spawns
+   * (`isAsync: true`) use it; a name on any other shell call is ignored.
+   */
+  name: z
+    .string()
+    .max(40, 'Name must be at most 40 characters')
+    .transform(stripControlChars)
+    .optional(),
 });
 
 /**
