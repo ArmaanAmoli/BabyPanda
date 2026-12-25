@@ -119,6 +119,19 @@ export class FilteredStdin extends PassThrough {
 				continue;
 			}
 
+			// A lone ESC is a complete Escape keypress: deliver it right away.
+			// Falling through to isIncompleteMouseSequence would treat ESC as an
+			// incomplete mouse-sequence prefix and buffer it forever, so the first
+			// Escape the user presses is swallowed and overlays such as
+			// /background-process appear to require two Escape presses to close.
+			// Any multi-byte sequence (arrow, paste start, mouse, Kitty report)
+			// is longer than one byte, so a single ESC byte can only be Escape.
+			if (this.buffer === ESC) {
+				this.push(Buffer.from(this.buffer));
+				this.buffer = '';
+				break;
+			}
+
 			if (isIncompleteMouseSequence(this.buffer)) {
 				break;
 			}
