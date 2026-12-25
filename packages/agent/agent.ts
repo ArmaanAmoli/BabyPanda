@@ -13,8 +13,16 @@ import type {
   ToolResultRecord,
   CompactionEventPayload,
   MultiModalContent,
+  BackgroundProcess,
 } from '@baby-panda/types';
-import { ContentType, LogType, ReasoningEffort, ToolError, EXA_PROVIDER } from '@baby-panda/types';
+import {
+  ContentType,
+  LogType,
+  ReasoningEffort,
+  ToolError,
+  EXA_PROVIDER,
+  WsEventTypes,
+} from '@baby-panda/types';
 import { Role } from '@baby-panda/types';
 import type { SkillMessage } from '@baby-panda/types';
 import type { UrlApi } from './types';
@@ -92,6 +100,12 @@ export interface BackgroundShellProcess {
   kill: () => boolean;
   /** Writes to the running command's stdin. */
   write: (data: string) => boolean;
+  /** OS process id of the spawned command. */
+  pid: number;
+  /** Command line that was started. */
+  command: string;
+  /** Short human-readable name the model gave the process, if any. */
+  name?: string;
 }
 
 /**
@@ -443,11 +457,13 @@ export class BabyPandaAgent extends EventEmitter {
   /** Registers the handles of a background shell process. */
   registerBackgroundShellProcess(processId: string, process: BackgroundShellProcess): void {
     this.backgroundShellProcesses.set(processId, process);
+    this.emitBackgroundProcesses();
   }
 
   /** Drops a background shell process that exited on its own. */
   unregisterBackgroundShellProcess(processId: string): void {
     this.backgroundShellProcesses.delete(processId);
+    this.emitBackgroundProcesses();
   }
 
   /**
@@ -471,7 +487,30 @@ export class BabyPandaAgent extends EventEmitter {
     if (process === undefined) return { found: false, killed: false };
     const killed = process.kill();
     this.backgroundShellProcesses.delete(processId);
+    this.emitBackgroundProcesses();
     return { found: true, killed };
+  }
+
+  /** Snapshot of every tracked background shell process, for the CLI list view. */
+  public getBackgroundShellProcesses(): BackgroundProcess[] {
+    return Array.from(this.backgroundShellProcesses.entries()).map(([processId, p]) => ({
+      processId,
+      pid: p.pid,
+      command: p.command,
+      logFilePath: p.logFilePath,
+      name: p.name,
+    }));
+  }
+
+  /** Stops every tracked background shell process and refreshes the CLI list. */
+  public killAllBackgroundShellProcesses(): void {
+    for (const processId of [...this.backgroundShellProcesses.keys()]) {
+      this.killBackgroundShellProcess(processId);
+    }
+  }
+
+  private emitBackgroundProcesses(): void {
+    this.emit(WsEventTypes.background, { processes: this.getBackgroundShellProcesses() });
   }
 
   private async getNoMessages() {
