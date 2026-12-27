@@ -297,6 +297,8 @@ export const WsEventTypeSchema = z.enum([
   'background',
 ]);
 
+export type WsEventTypes = z.infer<typeof WsEventTypeSchema>;
+
 export const WsEventTypes = WsEventTypeSchema.enum;
 
 /**
@@ -643,6 +645,7 @@ export const SubAgentSchema = z.object({
    * only validates that the value is a real effort.
    */
   reasoningEffort: z.enum(ReasoningEffort),
+  background: z.boolean().default(false).optional(),
 });
 export type SubAgent = z.infer<typeof SubAgentSchema>;
 

@@ -7,8 +7,9 @@ import planInstructions from '../../memory/BabyPanda/PlanSubAgent.md' with { typ
 
 // type Mode = 'async' | 'sync';
 
-interface SubAgentArgs {
-  parent: BabyPandaAgent;
+export interface SubAgentArgs {
+  url: string;
+  apikey: string;
   purpose: SubAgentPurpose;
   sessionId: string;
   model: string;
@@ -48,14 +49,21 @@ Design Decisions
 */
 
 export class BabyPandaSubAgent extends BabyPandaAgent {
-  readonly parent: BabyPandaAgent;
+  // readonly parent: BabyPandaAgent;
   private readonly purpose: SubAgentPurpose;
   private readonly allowedToolNames: ReadonlySet<string>;
   private readonly isBackground: boolean;
 
-  constructor({ parent, purpose, sessionId, model, reasoningEffort, background }: SubAgentArgs) {
-    super({ url: parent.client.url, apikey: parent.client.apikey }, sessionId);
-    this.parent = parent;
+  constructor({
+    url,
+    apikey,
+    purpose,
+    sessionId,
+    model,
+    reasoningEffort,
+    background,
+  }: SubAgentArgs) {
+    super({ url, apikey }, sessionId);
     this.reasoningEffort = reasoningEffort;
     this.purpose = purpose;
     this.model = model;

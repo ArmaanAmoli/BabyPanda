@@ -24,6 +24,8 @@ import {
   type UserMessage,
   type WsToolCallStats,
   type WsToolPageResult,
+  WsEventTypes,
+  ContentType,
 } from '@baby-panda/types';
 import { getSkillByName, readSkillBody, writeSkill } from '@baby-panda/utils';
 import type { AgentToolCall } from '../config/tools';
@@ -38,6 +40,7 @@ import { imagePathToURL } from './viewImage';
 import { addToMemory } from '../memory/utils/memory';
 import { listNotes, readNotes, writeNotes, editNotes, deleteNotes } from '../memory/utils/notes';
 import { executeSubAgentCall } from './subagent/executeSubAgent';
+import type { BabyPandaSubAgent } from './subagent/main';
 
 const AddToMemorySchema = z.object({ content: z.string() });
 const WriteNotesSchema = z.object({
@@ -314,11 +317,34 @@ export class ToolExecutor {
             // Start the subagent without awaiting it here so several
             // subagent calls in this batch can run concurrently.
             await flushPending();
+
+            const registerSubAgent = (subAgent: BabyPandaSubAgent) => {
+              this.parent.registerActiveSubAgent(subAgent);
+            };
+            const unRegisterSubAgent = (subAgent: BabyPandaSubAgent) => {
+              this.parent.unregisterActiveSubAgent(subAgent);
+            };
+
+            const emit = (contentType: WsEventTypes, payload: any) => {
+              this.parent.emit(contentType, payload);
+            };
+
+            const onPermission = (permission: UserPermission) => {
+              this.parent.emit(ContentType.permission, permission);
+            };
+
             subAgentRuns.push({
               call,
               run: executeSubAgentCall({
-                parent: this.parent,
+                url: this.parent.client.url,
+                apikey: this.parent.client.apikey,
                 call,
+                emit,
+                onPermission,
+                sessionId: this.parent.sessionId,
+                registerSubAgent,
+                unRegisterSubAgent,
+
                 persistAndEmitResult: (
                   persistedCall,
                   content,

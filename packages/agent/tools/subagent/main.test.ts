@@ -1,10 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { BabyPandaSubAgent } from './main';
-import { BabyPandaAgent } from '../../agent';
 import { ReasoningEffort } from '@/packages/types/src';
 import { viewImageTool, webTools } from '../../config/tools';
-
-let agent = new BabyPandaAgent({ url: '', apikey: '' }, '');
 
 describe('Tests for listed toolsed to subagents', () => {
   test('loads web tool when api key is available', async () => {
@@ -13,7 +10,8 @@ describe('Tests for listed toolsed to subagents', () => {
       viewImageTool.function.name,
     ]);
     let subAgent = new BabyPandaSubAgent({
-      parent: agent,
+      url: '',
+      apikey: '',
       purpose: 'Explore',
       sessionId: '',
       model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',

@@ -3,7 +3,7 @@ import {
   ReasoningEffort,
   Role,
   SubAgentSchema,
-  WsEventTypes,
+  type WsEventTypes,
   type SubAgentEvent,
   type SubAgentResult,
   type UserPermission,
@@ -16,6 +16,7 @@ import { createSession, deleteSession } from '@baby-panda/db';
 import type { BabyPandaAgent } from '../../agent';
 import { Models } from '../../config/models';
 import type { Tool } from '../../types';
+import type { BabyPandaSubAgent } from './main';
 
 /** Persists a tool result and emits the CLI event for it. */
 export type PersistToolResult = (
@@ -29,9 +30,15 @@ export type PersistToolResult = (
 ) => Promise<void>;
 
 export interface ExecuteSubAgentCallOptions {
-  parent: BabyPandaAgent;
+  apikey: string;
+  url: string;
   call: Tool;
-  persistAndEmitResult: PersistToolResult;
+  sessionId: string;
+  onPermission: (permission: UserPermission) => void;
+  emit: (contentType: WsEventTypes, payload: any) => void;
+  persistAndEmitResult: PersistToolResult; // parent agent function
+  registerSubAgent: (subagent: BabyPandaSubAgent) => void;
+  unRegisterSubAgent: (subagent: BabyPandaSubAgent) => void;
 }
 
 /** Renders any thrown value as a one-line message for the transcript. */
@@ -52,9 +59,16 @@ function errorToString(error: unknown): string {
  * assistant message can be started together with `Promise.all`.
  */
 export async function executeSubAgentCall({
-  parent,
+  // parent,
+  url,
+  apikey,
   call,
+  sessionId,
+  emit,
+  onPermission,
   persistAndEmitResult,
+  registerSubAgent,
+  unRegisterSubAgent,
 }: ExecuteSubAgentCallOptions): Promise<void> {
   const args = SubAgentSchema.safeParse(call.arguments);
   if (!args.success) {
@@ -87,11 +101,13 @@ export async function executeSubAgentCall({
         event,
         ...detail,
       };
-      parent.emit(WsEventTypes.subagent, payload);
+
+      emit('subagent', payload);
     } catch {
       // Swallow: the UI view is best-effort, the tool result is not.
     }
   };
+
   let endEmitted = false;
   const finish = (success: boolean, error?: string) => {
     if (endEmitted) return;
@@ -147,10 +163,11 @@ export async function executeSubAgentCall({
     // A subagent owns its session row, with this agent's session stored as its
     // parent. Created only after model validation passes so a failed validation
     // never leaks a session row.
-    const subAgentSessionId = await createSession(parent.sessionId);
-
+    const subAgentSessionId = await createSession(sessionId);
     const subagent = new BabyPandaSubAgent({
-      parent,
+      // parent,
+      url,
+      apikey,
       purpose: args.data.purpose,
       sessionId: subAgentSessionId,
       model: selectedModel,
@@ -198,10 +215,10 @@ export async function executeSubAgentCall({
     // Permission prompts are answered through the parent agent, so relay the
     // request and forward the user's decision to the subagent below.
     subagent.on(ContentType.permission, (permission: UserPermission) => {
-      parent.emit(ContentType.permission, permission);
+      onPermission(permission);
     });
 
-    parent.registerActiveSubAgent(subagent);
+    registerSubAgent(subagent);
     try {
       await subagent.init();
       await subagent.message({
@@ -211,7 +228,7 @@ export async function executeSubAgentCall({
     } catch (error) {
       result.errors.push(errorToString(error));
     } finally {
-      parent.unregisterActiveSubAgent(subagent);
+      unRegisterSubAgent(subagent);
       // Subagents are use-and-throw: drop their session row and messages as soon
       // as their run finishes. Message rows cascade from the session row.
       try {
@@ -227,7 +244,7 @@ export async function executeSubAgentCall({
       result.errors.push('Subagent ended without producing a complete result.');
     }
     result.success = result.completed && result.errors.length === 0;
-    const resultContent = JSON.stringify(result);
+    const resultContent = JSON.stringify(result.content);
     const resultError = result.success ? undefined : result.errors.join('\n') || 'Subagent failed.';
     finish(
       result.success,
