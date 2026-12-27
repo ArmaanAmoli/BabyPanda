@@ -35,7 +35,9 @@ describe('dbToAgentMessages', () => {
       }),
     ]);
 
-    const message = firstMessage(result) as { content: { type: string; image?: string; hash?: string }[] };
+    const message = firstMessage(result) as {
+      content: { type: string; image?: string; hash?: string }[];
+    };
     expect(Array.isArray(message.content)).toBe(true);
 
     const imagePart = message.content.find((part) => part.type === 'image');

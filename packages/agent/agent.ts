@@ -221,7 +221,7 @@ export class BabyPandaAgent extends EventEmitter {
    * Tools offered to the model for the current turn. Recomputed per turn so a
    * key saved mid-session (via /web-api-keys) takes effect on the next one.
    */
-  protected requestTools: ModelTool[] = baseTools;
+  public requestTools: ModelTool[] = baseTools;
   private webToolsConfigured = false;
   /**
    * External MCP support. Connections are created only on an explicit user
@@ -270,9 +270,15 @@ export class BabyPandaAgent extends EventEmitter {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
     const host: ImageWindowHost = {
-      get messages() { return self.messages; },
-      get model() { return self.model; },
-      get provider() { return self.provider; },
+      get messages() {
+        return self.messages;
+      },
+      get model() {
+        return self.model;
+      },
+      get provider() {
+        return self.provider;
+      },
       messageSequence: self.messageSequence,
       sequenceToMessage: self.sequenceToMessage,
     };

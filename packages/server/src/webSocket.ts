@@ -278,48 +278,49 @@ const websocketHandler = (c: Context, next: Next) => {
             }
             break;
           }
-          case WsEventTypes.setting: {
-            const agent = agentStore.get(sessionId);
-            const setting = parse.setting;
-            if (setting.apiKey !== undefined) {
-              agent?.client.setApiKey(setting.apiKey);
-            }
-            if (setting.reasoningEffort !== undefined) {
-              const modelDetails = agent && Models[agent.provider].models[agent.model];
-              if (agent && modelDetails?.reasoningEfforts.includes(setting.reasoningEffort)) {
-                agent.setReasoningEffort(setting.reasoningEffort);
+          case WsEventTypes.setting:
+            {
+              const agent = agentStore.get(sessionId);
+              const setting = parse.setting;
+              if (setting.apiKey !== undefined) {
+                agent?.client.setApiKey(setting.apiKey);
               }
-            }
-            if (setting.provider !== undefined && setting.model !== undefined) {
-              const provider = setting.provider as ProvidersEnum;
-              if (provider in Models && setting.model in Models[provider].models) {
-                const configured = (await getProviders()).find(
-                  (item) => item.provider === provider,
-                );
-                if (configured?.endpoint) agent?.client.setEndpoint(configured.endpoint);
-                if (configured?.hasKey) agent?.client.setApiKey(configured.hasKey);
-                await agent?.setModel(setting.model, provider);
+              if (setting.reasoningEffort !== undefined) {
+                const modelDetails = agent && Models[agent.provider].models[agent.model];
+                if (agent && modelDetails?.reasoningEfforts.includes(setting.reasoningEffort)) {
+                  agent.setReasoningEffort(setting.reasoningEffort);
+                }
+              }
+              if (setting.provider !== undefined && setting.model !== undefined) {
+                const provider = setting.provider as ProvidersEnum;
+                if (provider in Models && setting.model in Models[provider].models) {
+                  const configured = (await getProviders()).find(
+                    (item) => item.provider === provider,
+                  );
+                  if (configured?.endpoint) agent?.client.setEndpoint(configured.endpoint);
+                  if (configured?.hasKey) agent?.client.setApiKey(configured.hasKey);
+                  await agent?.setModel(setting.model, provider);
+                  wsCollection.get(sessionId)?.send(
+                    JSON.stringify({
+                      eventType: WsEventTypes.setting,
+                      payload: agent?.getModelState(),
+                    }),
+                  );
+                }
+              }
+              if (setting.bypassPermissions !== undefined && agent) {
+                agent.setBypassPermissions(setting.bypassPermissions);
+                // Authoritative acknowledgement, mirroring the model-setting
+                // push: the CLI re-syncs its badge from getModelState().
                 wsCollection.get(sessionId)?.send(
                   JSON.stringify({
                     eventType: WsEventTypes.setting,
-                    payload: agent?.getModelState(),
+                    payload: agent.getModelState(),
                   }),
                 );
               }
             }
-            if (setting.bypassPermissions !== undefined && agent) {
-              agent.setBypassPermissions(setting.bypassPermissions);
-              // Authoritative acknowledgement, mirroring the model-setting
-              // push: the CLI re-syncs its badge from getModelState().
-              wsCollection.get(sessionId)?.send(
-                JSON.stringify({
-                  eventType: WsEventTypes.setting,
-                  payload: agent.getModelState(),
-                }),
-              );
-            }
-          }
-          break;
+            break;
           case WsEventTypes.background: {
             const agent = agentStore.get(sessionId);
             switch (parse.action) {

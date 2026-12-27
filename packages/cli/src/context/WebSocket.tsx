@@ -153,7 +153,7 @@ export function SocketProvider({children}: ReactChildPropInterface) {
 								? `skill loaded: ${skillPayload.name}`
 								: `skill failed to load: ${skillPayload.name}${
 										skillPayload.error ? ` (${skillPayload.error})` : ''
-								  }`;
+									}`;
 							messageContext.lastRole.current = Role.skill;
 							messageContext.setMessageHistory(prev => [
 								...prev,

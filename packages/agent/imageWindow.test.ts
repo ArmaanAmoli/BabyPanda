@@ -205,9 +205,7 @@ describe('image window', () => {
       expect(placeholder!.role).toBe(Role.user);
       expect((placeholder as UserMessage).isInjected).toBe(true);
       expect(
-        typeof placeholder!.content === 'string'
-          ? ''
-          : JSON.stringify(placeholder!.content),
+        typeof placeholder!.content === 'string' ? '' : JSON.stringify(placeholder!.content),
       ).toContain(
         `Image omitted from context. You can read it from ~/.babypanda/.local/blob-store/${hash}`,
       );
@@ -294,9 +292,7 @@ describe('image window', () => {
       expect(placeholder!.role).toBe(Role.user);
       expect((placeholder as UserMessage).isInjected).toBe(true);
       expect(
-        typeof placeholder!.content === 'string'
-          ? ''
-          : JSON.stringify(placeholder!.content),
+        typeof placeholder!.content === 'string' ? '' : JSON.stringify(placeholder!.content),
       ).toContain(
         `Image omitted from context. You can read it from ~/.babypanda/.local/blob-store/${hash}`,
       );
@@ -322,8 +318,14 @@ describe('image window', () => {
       messages: [messageA, messageB],
       model: 'minimaxai/minimax-m3.1-flash',
       provider: ProvidersEnum.Nvidia,
-      messageSequence: new Map([[messageA, 0], [messageB, 1]]),
-      sequenceToMessage: new Map([[0, messageA], [1, messageB]]),
+      messageSequence: new Map([
+        [messageA, 0],
+        [messageB, 1],
+      ]),
+      sequenceToMessage: new Map([
+        [0, messageA],
+        [1, messageB],
+      ]),
     };
     const window = new ImageWindow(host);
 
@@ -356,9 +358,7 @@ describe('image window', () => {
     expect(placeholder!.role).toBe(Role.user);
     expect((placeholder as UserMessage).isInjected).toBe(true);
     expect(
-      typeof placeholder!.content === 'string'
-        ? ''
-        : JSON.stringify(placeholder!.content),
+      typeof placeholder!.content === 'string' ? '' : JSON.stringify(placeholder!.content),
     ).toContain(
       `Image omitted from context. You can read it from ~/.babypanda/.local/blob-store/${hashA}`,
     );

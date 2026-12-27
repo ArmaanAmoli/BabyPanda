@@ -291,7 +291,7 @@ export default function App() {
 		keyChangeTarget != null && keyChangeTarget !== EXA_PROVIDER
 			? settings.providers.providers.find(
 					provider => provider.provider === keyChangeTarget,
-			  )
+				)
 			: undefined;
 	// The change box only makes sense once the mandatory provider setup is
 	// done, so it never competes with the first-run provider prompt.
@@ -533,7 +533,7 @@ export default function App() {
 			: Math.min(
 					3 + Math.min(mcpDetailRow.tools?.length ?? 0, TOOL_ROWS) + 1,
 					menuLimit,
-			  )
+				)
 		: 0;
 	// The menu is the last thing above the status bar, so it is the one that
 	// owes the gap.
@@ -563,7 +563,7 @@ export default function App() {
 				// hint line + bottom rule
 				5 + Math.max(1, backgroundProcesses.processes.length),
 				overlayRoom,
-		  )
+			)
 		: 0;
 	const exitConfirmHeight = exitConfirmOpen
 		? Math.min(
@@ -571,7 +571,7 @@ export default function App() {
 				// hint line + bottom rule
 				8,
 				overlayRoom,
-		  )
+			)
 		: 0;
 	const overlayOpen = backgroundMenuOpen || exitConfirmOpen;
 	const overlayHeight = backgroundMenuHeight + exitConfirmHeight;

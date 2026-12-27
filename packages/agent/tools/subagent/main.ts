@@ -1,11 +1,11 @@
 import { ReasoningEffort, Role, type SubAgentPurpose } from '@baby-panda/types';
 import { BabyPandaAgent } from '../../agent';
-import { buildTools, BASE_TOOL_NAMES } from '../../config/tools';
+import { buildTools, BASE_TOOL_NAMES, webTools, viewImageTool } from '../../config/tools';
 import { Models } from '../../config/models';
 import exploreInstructions from '../../memory/BabyPanda/ExploreSubAgent.md' with { type: 'text' };
 import planInstructions from '../../memory/BabyPanda/PlanSubAgent.md' with { type: 'text' };
 
-type Mode = 'async' | 'sync';
+// type Mode = 'async' | 'sync';
 
 interface SubAgentArgs {
   parent: BabyPandaAgent;
@@ -13,7 +13,8 @@ interface SubAgentArgs {
   sessionId: string;
   model: string;
   reasoningEffort: ReasoningEffort;
-  mode?: Mode;
+  // mode?: Mode;
+  background?: boolean; // true means subagent runs as a seprate worker.
 }
 
 const PURPOSE_INSTRUCTIONS: Record<SubAgentPurpose, string> = {
@@ -50,43 +51,40 @@ export class BabyPandaSubAgent extends BabyPandaAgent {
   readonly parent: BabyPandaAgent;
   private readonly purpose: SubAgentPurpose;
   private readonly allowedToolNames: ReadonlySet<string>;
+  private readonly isBackground: boolean;
 
-  constructor({ parent, purpose, sessionId, model, reasoningEffort }: SubAgentArgs) {
+  constructor({ parent, purpose, sessionId, model, reasoningEffort, background }: SubAgentArgs) {
     super({ url: parent.client.url, apikey: parent.client.apikey }, sessionId);
     this.parent = parent;
     this.reasoningEffort = reasoningEffort;
     this.purpose = purpose;
     this.model = model;
-    // The base constructor sized the context window for the default model.
-    // A subagent runs on its own model, so the window has to come from that
-    // model's catalogue entry -- otherwise compaction triggers against the
-    // wrong limit and the reported context window is wrong too.
     this.contextWindow = Models.Nvidia.models[model]?.contextLength ?? this.contextWindow;
+    this.isBackground = background ?? false;
+
     if (purpose == 'Explore' || purpose == 'Plan') {
       this.systemInstructions = {
         role: Role.system,
         content: purpose == 'Explore' ? exploreInstructions : planInstructions,
       };
     }
+
     this.allowedToolNames =
       purpose === 'General'
         ? new Set<string>(BASE_TOOL_NAMES.filter((name) => name !== 'sub_agent'))
         : READ_ONLY_TOOLS;
-    this.requestTools = buildTools(false, this.modelSupportsImages()).filter((tool) =>
-      this.allowedToolNames.has(tool.function.name),
-    );
+
+    // this.requestTools = buildTools(false, this.modelSupportsImages()).filter((tool) =>
+    //   this.allowedToolNames.has(tool.function.name),
+    // );
   }
 
-  /**
-   * A subagent starts with an isolated context. It deliberately does not
-   * load the parent's conversation history: the parent must provide all
-   * necessary context in the subagent prompt.
-   */
   override async init(): Promise<void> {
     this.messages = [
       this.systemInstructions,
       { role: Role.system, content: PURPOSE_INSTRUCTIONS[this.purpose] },
     ];
+    await this.refreshWebTools();
   }
 
   /**
@@ -96,9 +94,18 @@ export class BabyPandaSubAgent extends BabyPandaAgent {
    */
   protected override async refreshWebTools(): Promise<boolean> {
     const configured = await super.refreshWebTools();
-    this.requestTools = this.requestTools.filter((tool) =>
-      this.allowedToolNames.has(tool.function.name),
-    );
+
+    // this.requestTools = this.requestTools.filter((tool) =>
+    //   this.allowedToolNames.has(tool.function.name),
+    // );
+    const alwaysAllowed = new Set([
+      ...webTools.map((tool) => tool.function.name),
+      viewImageTool.function.name,
+    ]);
+    this.requestTools = buildTools(configured, this.modelSupportsImages()).filter((tool) => {
+      return alwaysAllowed.has(tool.function.name) || this.allowedToolNames.has(tool.function.name);
+    });
+
     return configured;
   }
 }
