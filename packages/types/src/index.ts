@@ -710,6 +710,7 @@ export const SubAgentEventSchema = z.object({
   error: z.string().optional(),
   /** `end` only: whether the subagent completed successfully. */
   success: z.boolean().optional(),
+  isBackground: z.boolean().optional(),
 });
 export type SubAgentEvent = z.infer<typeof SubAgentEventSchema>;
 

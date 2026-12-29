@@ -1,7 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "rootDir": ".",
+    // "rootDir": ".",
     // Environment setup & latest features
     "lib": ["ESNext"],
     "target": "ESNext",
