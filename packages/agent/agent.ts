@@ -217,6 +217,7 @@ export class BabyPandaAgent extends EventEmitter {
   sessionId: string;
   reasoningEffort: ReasoningEffort;
   numberOfMessages: number = 0;
+  abortController: AbortController;
   /**
    * Tools offered to the model for the current turn. Recomputed per turn so a
    * key saved mid-session (via /web-api-keys) takes effect on the next one.
@@ -234,6 +235,7 @@ export class BabyPandaAgent extends EventEmitter {
 
   constructor({ url, apikey }: UrlApi, sessionId: string) {
     super();
+    this.abortController = new AbortController();
     this.sessionId = sessionId;
     this.projectDirectoryName = process.cwd().replaceAll('/', '-').replace('-', '');
     this.client = new BabyPandaClient({ url, apikey }, sessionId);
@@ -957,6 +959,7 @@ export class BabyPandaAgent extends EventEmitter {
         this.provider,
         this.reasoningEffort,
         this.requestTools,
+        this.abortController.signal
       );
       if (response.systemError) {
         await logError(
@@ -988,6 +991,7 @@ export class BabyPandaAgent extends EventEmitter {
       let toBreak = false;
 
       await new Promise((resolve, reject) => {
+        this.abortController.signal.throwIfAborted();
         let toolCall = false;
         let fullReply: RawReplyChunkFromLLM = {
           content: '',
@@ -1196,6 +1200,9 @@ export class BabyPandaAgent extends EventEmitter {
           await finalizeStream();
         });
       }).catch(async (err) => {
+        if(err instanceof Error && err.name==='AbortError'){
+          this.emit(ContentType.abort)
+        }
         await logError(
           LogType.agent,
           this.projectDirectoryName,

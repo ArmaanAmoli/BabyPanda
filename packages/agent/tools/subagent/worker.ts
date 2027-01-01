@@ -9,7 +9,7 @@ import {
 // import { BabyPandaAgent } from '../../agent';
 import { MainToWorkerPayloadSchema } from './backgroundAgent';
 import { BabyPandaSubAgent, type SubAgentArgs } from './main';
-import { createSession } from '@/packages/db/src/methods';
+import { createSession, deleteSession } from '@/packages/db/src/methods';
 let agent: undefined | BabyPandaSubAgent;
 /*
 The setup event will send URL API key model name. After that, We just have to insert that inside the agent Constructor.
@@ -57,6 +57,7 @@ self.onmessage = async (event: MessageEvent) => {
       agent.on('end', () => {
         // result.completed = true;
         emitSubAgent('end', JSON.stringify({ content, error }));
+        content = ''; error = '';
       });
       // Permission prompts are answered through the parent agent, so relay the
       // request and forward the user's decision to the subagent below.
@@ -85,6 +86,14 @@ self.onmessage = async (event: MessageEvent) => {
       agent!.setPermission(toolCallId, granted);
       break;
     }
-    // case
+    case 'kill': {
+      await deleteSession(agent!.sessionId);
+      agent!.abortController.abort();
+      break;
+    }
+    case 'abort': {
+      agent!.abortController.abort();
+      break;
+    }
   }
 };

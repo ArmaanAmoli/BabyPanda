@@ -1,10 +1,13 @@
 import { type SubAgentArgs } from './main';
 import { BabyPandaAgent, type PermissionAwareAgent } from '../../agent';
 import z from 'zod';
-import { ContentType, WsEventTypes, type SubAgentEvent } from '@/packages/types/src';
+import { ContentType, Role, WsEventTypes, type SubAgentEvent } from '@/packages/types/src';
+import { isErrored } from 'node:stream';
+import { createMessage } from '@/packages/db/src/methods';
+import { error } from 'node:console';
 
 export const MainToWorkerPayloadSchema = z.object({
-  type: z.enum(['setup', 'message', 'setAlwaysAllowTrue', 'setBypassPermission', 'setPermission']),
+  type: z.enum(['setup', 'kill', 'abort', 'message', 'setAlwaysAllowTrue', 'setBypassPermission', 'setPermission']),
   content: z.string().optional(),
   isError: z.boolean().optional(),
 });
@@ -57,16 +60,24 @@ export namespace BackgroundAgent {
             isBackground: true, // cli render background agents diffrently.
           };
           parent.emit(WsEventTypes.subagent, payload);
-        } catch {}
+        } catch { }
       };
 
       // Worker -> Main Event Listner
-      worker.onmessage = function (message) {
+      worker.onmessage = async function (message) {
         const { type, payload } = JSON.parse(message.data as string) as {
           type: SubAgentEvent['event'];
           payload: any;
         };
-        emitSubAgent(type, payload);
+
+        if (!(type === 'end')) {
+          emitSubAgent(type, payload);
+        }
+        else{
+          const {content , error} = JSON.parse(payload) as {content:string , error:string};
+          const baseMessage = `[SUBAGENT REPLY][ID: ${callId}]: `
+          await parent.message({role:Role.user , content: error.length==0 ? content : `[ERROR]: ${error}` });
+        }
         //required emitter function
         // parent.emit(WsEventTypes.subagent , JSON.parse(payload) );
         // notifyParent({ id, content });
@@ -143,12 +154,32 @@ export namespace BackgroundAgent {
     };
   }
 
+  export function abortAgent(id:string){
+    if(activeSubAgents.get(id)){
+      const { worker, unregisterActiveSubAgent } = activeSubAgents.get(id)!;
+      const payload: MainToWorkerPayloadSchema = {
+        type: 'abort',
+      }
+      worker.postMessage(JSON.stringify(payload));
+      return {
+        type: 'abort',
+      };
+    }
+    return{
+      type: 'abort',
+      isErrored: true,
+      error: 'agent does not exist'
+    };
+  }
+
   export function killAgent(id: string) {
     if (activeSubAgents.get(id)) {
       const { worker, unregisterActiveSubAgent } = activeSubAgents.get(id)!;
+      abortAgent(id);
       unregisterActiveSubAgent();
       worker.onmessage = null;
       worker.terminate();
+      activeSubAgents.delete(id);
       return {
         type: 'kill',
       };

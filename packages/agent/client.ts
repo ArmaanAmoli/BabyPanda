@@ -228,11 +228,14 @@ class BabyPandaClient {
     isRetrying: boolean,
     retrysDone: number,
     requestTools: ModelTool[] = baseTools,
+    signal?:AbortSignal
   ): Promise<ChatCompletionArgs> {
+    signal?.throwIfAborted();
     const attempt = retrysDone + 1;
     try {
       if (isRetrying) retrysDone += 1;
       const options = {
+        signal,
         method: 'POST' as const,
         url: this.url,
         responseType: 'stream' as const,
@@ -253,7 +256,7 @@ class BabyPandaClient {
         // readable message.
         data: buildRequestBody(messages, model, provider, reasoningEffort, requestTools),
       };
-      const response = await axios(options);
+      const response = await axios(options); // find a way to pass abort controller.
       if (response.status === 202) {
         // HTTP 202 means "accepted, result pending" (NVIDIA NIM queue): the
         // body is `{}` and must never be treated as a streamed reply, or the
@@ -367,7 +370,9 @@ class BabyPandaClient {
     retrysDone: number,
     requestTools: ModelTool[],
     error: unknown,
+    signal?:AbortSignal,
   ): Promise<ChatCompletionArgs> {
+    signal?.throwIfAborted();
     if (!isRetrying && retrysDone === 0) {
       isRetrying = true;
     }
@@ -483,8 +488,10 @@ class BabyPandaClient {
     provider: ProvidersEnum,
     reasoningEffort: ReasoningEffort,
     requestTools: ModelTool[] = baseTools,
+    signal?:AbortSignal
+
   ): Promise<ChatCompletionArgs> {
-    return await this._attempt(messages, model, provider, reasoningEffort, false, 0, requestTools);
+    return await this._attempt(messages, model, provider, reasoningEffort, false, 0, requestTools, signal);
   }
 }
 

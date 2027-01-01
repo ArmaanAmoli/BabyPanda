@@ -260,6 +260,7 @@ export enum ContentType {
    * assistant's prose.
    */
   error = 'error',
+  abort = 'abort',
 }
 
 export enum LogType {
@@ -295,6 +296,7 @@ export const WsEventTypeSchema = z.enum([
   'subagent',
   'mcp',
   'background',
+  'abort'
 ]);
 
 export type WsEventTypes = z.infer<typeof WsEventTypeSchema>;
