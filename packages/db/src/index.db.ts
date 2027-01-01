@@ -67,6 +67,7 @@ const db = drizzle({ client: new Database(sqliteFilePath) });
 db.run('PRAGMA journal_mode = WAL;');
 db.run('PRAGMA synchronous = FULL;');
 db.run('PRAGMA foreign_keys = ON;');
+db.run('PRAGMA busy_timeout = 15000;');
 
 let migrationsRun = false;
 

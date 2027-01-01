@@ -53,7 +53,7 @@ export async function SQLSafeExecutor<TArgs extends readonly unknown[], TResult>
     if (sqliteError && (sqliteError.code === 'SQLITE_BUSY' || sqliteError.rawCode === 5)) {
       // attempt retry
       if (retry > 0) {
-        await delay(5000);
+        // await delay(0);
         return await SQLSafeExecutor(fn, args, retry - 1);
       } else {
         throw err;
