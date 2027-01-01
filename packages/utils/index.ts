@@ -35,6 +35,11 @@ import {
   McpServerExistsError,
   McpServerNotFoundError,
 } from './src/mcp/store';
+import {
+  store,
+  blobToDataUrl,
+  dataUrlToBlob,
+} from './src/imageStore';
 export type {
   McpScope,
   McpDirs,
@@ -73,7 +78,7 @@ export {
   McpConfigCorruptError,
   McpServerExistsError,
   McpServerNotFoundError,
+  store,
+  blobToDataUrl,
+  dataUrlToBlob,
 };
-
-import { BlobStore } from './src/imageStore';
-export { BlobStore };

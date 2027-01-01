@@ -1,7 +1,7 @@
 import { Role } from '@baby-panda/types';
 import type { MessagesArray, UserMessage, ImageContentPart } from '@baby-panda/types';
 import { Models, ProvidersEnum } from '@agent/config/models';
-import { BlobStore } from '@baby-panda/utils';
+import { blobToDataUrl } from '@baby-panda/utils';
 
 /**
  * The agent-side state the image window reads and mutates. The agent owns the
@@ -44,7 +44,7 @@ export class ImageWindow {
     for (const entry of this.entries) {
       let dataUrl = this.dataUrls.get(entry.hash);
       if (!dataUrl) {
-        dataUrl = await BlobStore.blobToDataUrl(entry.hash);
+        dataUrl = await blobToDataUrl(entry.hash);
         this.dataUrls.set(entry.hash, dataUrl);
       }
       total += encodedBytes(dataUrl);
@@ -60,7 +60,7 @@ export class ImageWindow {
     for (const entry of this.entries) {
       let dataUrl = this.dataUrls.get(entry.hash);
       if (!dataUrl) {
-        dataUrl = await BlobStore.blobToDataUrl(entry.hash);
+        dataUrl = await blobToDataUrl(entry.hash);
         this.dataUrls.set(entry.hash, dataUrl);
       }
       const message = this.host.sequenceToMessage.get(entry.sequence);

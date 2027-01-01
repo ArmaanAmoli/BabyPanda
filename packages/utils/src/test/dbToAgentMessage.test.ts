@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { DBMessage } from '@baby-panda/types';
 import { Role } from '@baby-panda/types';
-import { BlobStore } from '../imageStore';
+import { store } from '../imageStore';
 import { dbToAgentMessages } from '../dbToAgentMessage';
 
 function userRow(content: unknown): DBMessage {
@@ -22,7 +22,7 @@ function firstMessage(result: unknown[]) {
 describe('dbToAgentMessages', () => {
   test('resolves hash-only image parts to data URLs', async () => {
     const blob = Buffer.from([137, 80, 78, 71, 0, 1, 2, 3]); // PNG signature + bytes
-    const hash = await BlobStore.store(blob);
+    const hash = await store(blob);
     const expectedUrl = `data:image/png;base64,${blob.toString('base64')}`;
 
     const result = await dbToAgentMessages([
