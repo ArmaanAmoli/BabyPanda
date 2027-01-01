@@ -7,7 +7,15 @@ import { createMessage } from '@/packages/db/src/methods';
 import { error } from 'node:console';
 
 export const MainToWorkerPayloadSchema = z.object({
-  type: z.enum(['setup', 'kill', 'abort', 'message', 'setAlwaysAllowTrue', 'setBypassPermission', 'setPermission']),
+  type: z.enum([
+    'setup',
+    'kill',
+    'abort',
+    'message',
+    'setAlwaysAllowTrue',
+    'setBypassPermission',
+    'setPermission',
+  ]),
   content: z.string().optional(),
   isError: z.boolean().optional(),
 });
@@ -60,7 +68,7 @@ export namespace BackgroundAgent {
             isBackground: true, // cli render background agents diffrently.
           };
           parent.emit(WsEventTypes.subagent, payload);
-        } catch { }
+        } catch {}
       };
 
       // Worker -> Main Event Listner
@@ -72,11 +80,13 @@ export namespace BackgroundAgent {
 
         if (!(type === 'end')) {
           emitSubAgent(type, payload);
-        }
-        else{
-          const {content , error} = JSON.parse(payload) as {content:string , error:string};
-          const baseMessage = `[SUBAGENT REPLY][ID: ${callId}]: `
-          await parent.message({role:Role.user , content: error.length==0 ? content : `[ERROR]: ${error}` });
+        } else {
+          const { content, error } = JSON.parse(payload) as { content: string; error: string };
+          const baseMessage = `[SUBAGENT REPLY][ID: ${callId}]: `;
+          await parent.message({
+            role: Role.user,
+            content: error.length == 0 ? content : `[ERROR]: ${error}`,
+          });
         }
         //required emitter function
         // parent.emit(WsEventTypes.subagent , JSON.parse(payload) );
@@ -154,21 +164,21 @@ export namespace BackgroundAgent {
     };
   }
 
-  export function abortAgent(id:string){
-    if(activeSubAgents.get(id)){
+  export function abortAgent(id: string) {
+    if (activeSubAgents.get(id)) {
       const { worker, unregisterActiveSubAgent } = activeSubAgents.get(id)!;
       const payload: MainToWorkerPayloadSchema = {
         type: 'abort',
-      }
+      };
       worker.postMessage(JSON.stringify(payload));
       return {
         type: 'abort',
       };
     }
-    return{
+    return {
       type: 'abort',
       isErrored: true,
-      error: 'agent does not exist'
+      error: 'agent does not exist',
     };
   }
 

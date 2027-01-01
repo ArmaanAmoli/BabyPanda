@@ -959,7 +959,7 @@ export class BabyPandaAgent extends EventEmitter {
         this.provider,
         this.reasoningEffort,
         this.requestTools,
-        this.abortController.signal
+        this.abortController.signal,
       );
       if (response.systemError) {
         await logError(
@@ -1200,8 +1200,8 @@ export class BabyPandaAgent extends EventEmitter {
           await finalizeStream();
         });
       }).catch(async (err) => {
-        if(err instanceof Error && err.name==='AbortError'){
-          this.emit(ContentType.abort)
+        if (err instanceof Error && err.name === 'AbortError') {
+          this.emit(ContentType.abort);
         }
         await logError(
           LogType.agent,

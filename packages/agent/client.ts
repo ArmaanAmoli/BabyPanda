@@ -228,7 +228,7 @@ class BabyPandaClient {
     isRetrying: boolean,
     retrysDone: number,
     requestTools: ModelTool[] = baseTools,
-    signal?:AbortSignal
+    signal?: AbortSignal,
   ): Promise<ChatCompletionArgs> {
     signal?.throwIfAborted();
     const attempt = retrysDone + 1;
@@ -370,7 +370,7 @@ class BabyPandaClient {
     retrysDone: number,
     requestTools: ModelTool[],
     error: unknown,
-    signal?:AbortSignal,
+    signal?: AbortSignal,
   ): Promise<ChatCompletionArgs> {
     signal?.throwIfAborted();
     if (!isRetrying && retrysDone === 0) {
@@ -488,10 +488,18 @@ class BabyPandaClient {
     provider: ProvidersEnum,
     reasoningEffort: ReasoningEffort,
     requestTools: ModelTool[] = baseTools,
-    signal?:AbortSignal
-
+    signal?: AbortSignal,
   ): Promise<ChatCompletionArgs> {
-    return await this._attempt(messages, model, provider, reasoningEffort, false, 0, requestTools, signal);
+    return await this._attempt(
+      messages,
+      model,
+      provider,
+      reasoningEffort,
+      false,
+      0,
+      requestTools,
+      signal,
+    );
   }
 }
 

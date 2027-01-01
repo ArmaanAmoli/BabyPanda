@@ -296,7 +296,7 @@ export const WsEventTypeSchema = z.enum([
   'subagent',
   'mcp',
   'background',
-  'abort'
+  'abort',
 ]);
 
 export type WsEventTypes = z.infer<typeof WsEventTypeSchema>;

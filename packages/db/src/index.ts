@@ -25,7 +25,7 @@ import { LogType } from '@baby-panda/types';
 
 function wrapWithSQLSafeExecutor<TArgs extends readonly unknown[], TResult>(
   method: (...args: TArgs) => Promise<TResult>,
-  signal?:AbortSignal
+  signal?: AbortSignal,
 ): (...args: TArgs) => Promise<TResult> {
   signal?.throwIfAborted();
   return async (...args: TArgs): Promise<TResult> => {
