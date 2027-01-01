@@ -4,6 +4,8 @@ import z from 'zod';
 import { ContentType, Role, WsEventTypes, type SubAgentEvent } from '@/packages/types/src';
 import { isErrored } from 'node:stream';
 import { createMessage } from '@/packages/db/src/methods';
+import { subAgentNameExists } from '@baby-panda/db';
+import { DuplicateSubAgentNameError } from './main';
 import { error } from 'node:console';
 
 export const MainToWorkerPayloadSchema = z.object({
@@ -44,14 +46,23 @@ export interface BackgroundAgentActionResult {
 }
 
 export namespace BackgroundAgent {
-  export function createBackgroundAgent(
+  export async function createBackgroundAgent(
     callId: string,
     // notifyParent: (args: Notification) => void,
     parent: BabyPandaAgent,
     subAgentConfig: SubAgentArgs,
     name: string,
-  ): BackgroundAgentActionResult {
+    // Existing subagent session to resume. When present the worker reuses that
+    // session instead of creating a new one and rehydrates its messages.
+    sessionId?: string,
+  ): Promise<BackgroundAgentActionResult> {
     if (activeSubAgents.get(callId) == undefined) {
+      // Fail fast on a duplicate child name before any worker or session is
+      // created. A resume (sessionId present) keeps the stored name untouched
+      // and is not checked.
+      if (!sessionId && (await subAgentNameExists(parent.sessionId, subAgentConfig.subagentName))) {
+        throw new DuplicateSubAgentNameError(subAgentConfig.subagentName);
+      }
       const worker = new Worker('./worker.ts');
 
       const emitSubAgent = (
@@ -95,9 +106,16 @@ export namespace BackgroundAgent {
       };
 
       // setting up Worker Subagent
+      // When a sessionId is supplied the worker resumes that existing subagent
+      // session (rehydrating its messages) instead of creating a fresh one.
+      // Fresh subagents travel under the model-given name (subagentName);
+      // uniqueness per parent was already enforced above and the
+      // session_parent_name_unique index is the backstop. A resume leaves the
+      // stored name untouched.
+      const configToSend = sessionId ? { ...subAgentConfig, sessionId } : { ...subAgentConfig };
       const setupPayload: MainToWorkerPayloadSchema = {
         type: 'setup',
-        content: JSON.stringify(subAgentConfig),
+        content: JSON.stringify(configToSend),
       };
       worker.postMessage(JSON.stringify(setupPayload));
 

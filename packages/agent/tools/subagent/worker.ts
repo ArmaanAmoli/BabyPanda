@@ -10,6 +10,7 @@ import {
 // import { BabyPandaAgent } from '../../agent';
 import { MainToWorkerPayloadSchema } from './backgroundAgent';
 import { BabyPandaSubAgent, type SubAgentArgs } from './main';
+import { ProvidersEnum } from '../../config/models';
 import { createSession, deleteSession } from '@/packages/db/src/methods';
 import { logError, getProjectName } from '@baby-panda/utils';
 let agent: undefined | BabyPandaSubAgent;
@@ -24,9 +25,24 @@ self.onmessage = async (event: MessageEvent) => {
     switch (parsed.type) {
       case 'setup': {
         const setupObject = JSON.parse(parsed.content!) as SubAgentArgs;
-        const subAgentSession = await createSession(setupObject.sessionId);
-        setupObject.sessionId = subAgentSession;
+        // Resume an existing subagent session when one is supplied; otherwise
+        // create a fresh session under the parent session, storing the run's
+        // metadata (name, purpose, model, effort) on the row. The parent
+        // already resolved a unique-per-parent name and passes it as
+        // subagentName, so it is used verbatim here. The resolved id is
+        // folded back into setupObject so BabyPandaSubAgent always sees it.
+        const resolvedSessionId =
+          setupObject.sessionId ??
+          (await createSession(setupObject.parentSessionId, {
+            name: setupObject.subagentName,
+            purpose: setupObject.purpose,
+            provider: ProvidersEnum.Nvidia,
+            model: setupObject.model,
+            reasoningEffort: setupObject.reasoningEffort,
+          }));
+        setupObject.sessionId = resolvedSessionId;
         agent = new BabyPandaSubAgent(setupObject);
+        await agent.init();
         let content: string = '';
         let error = '';
 

@@ -16,6 +16,7 @@ import {
   ShellCallSchema,
   KillShellCallSchema,
   ViewImageCallSchema,
+  SubAgentSchema,
   ToolError,
   Role,
   parseMcpToolName,
@@ -27,6 +28,7 @@ import {
   ContentType,
 } from '@baby-panda/types';
 import { getSkillByName, readSkillBody, writeSkill } from '@baby-panda/utils';
+import { subAgentNameExists } from '@baby-panda/db';
 import type { AgentToolCall } from '../config/tools';
 import type { Tool } from '../types';
 import type { BabyPandaAgent } from '../agent';
@@ -309,8 +311,20 @@ export class ToolExecutor {
             await flushPending();
             await this.executeViewImage(call, imageMessages);
             break;
-          case 'sub_agent':
+          case 'sub_agent': {
             await flushPending();
+            const parsed = SubAgentSchema.safeParse(call.arguments);
+            if (!parsed.success) {
+              await this.onToolResult({ call, ...invalidArgs('sub_agent', parsed.error) });
+              break;
+            }
+            // Fail fast on a duplicate child name before background dispatch
+            // is wired. The parent's session is the uniqueness scope.
+            if (await subAgentNameExists(this.parent.sessionId, parsed.data.subagentName)) {
+              const message = `subagent name '${parsed.data.subagentName}' is already used by another of this session's subagents. Choose a unique subagentName and try again.`;
+              await this.onToolResult({ call, content: message, success: false, error: message });
+              break;
+            }
             await this.onToolResult({
               call,
               content:
@@ -320,6 +334,7 @@ export class ToolExecutor {
                 'sub_agent is temporarily unavailable: subagent execution is being reworked to run in the background.',
             });
             break;
+          }
           default:
             pending.push(call);
         }

@@ -4,6 +4,8 @@ import babyPandaInstructions from './memory/BabyPanda/BabyPanda.md' with { type:
 import type {
   UserPermission,
   MessagesArray,
+  SubAgentPurpose,
+  SubAgentRecord,
   UserMessage,
   SystemMessage,
   AssistantMessage,
@@ -34,6 +36,7 @@ import {
   getSession,
   createMessage,
   getMostRecentCompactionSummary,
+  getSessionsByParentSessionId,
   getWebApiKeys,
   updateSession,
 } from '@baby-panda/db';
@@ -176,21 +179,36 @@ export class BabyPandaAgent extends EventEmitter {
   /**
    * DB `sequence` of each in-memory message, keyed by the message object so
    * the images array can locate the message carrying a given image.
+   *
+   * `protected` so a resumed subagent can reuse the same sequence bookkeeping
+   * that `getMessageHistory` threads onto rehydrated messages.
    */
-  private readonly messageSequence = new Map<object, number>();
+  protected readonly messageSequence = new Map<object, number>();
   /**
    * In-memory message carrying each DB `sequence`, so the images array can
    * locate a message from a sequence.
+   *
+   * `protected` so a resumed subagent can reuse the same sequence bookkeeping
+   * that `getMessageHistory` threads onto rehydrated messages.
    */
-  private readonly sequenceToMessage = new Map<number, MessagesArray[number]>();
+  protected readonly sequenceToMessage = new Map<number, MessagesArray[number]>();
   /**
    * Next DB `sequence` to assign. Kept in sync with the session's
    * `messagesCount` so newly persisted messages match the DB numbering.
+   *
+   * `protected` so a resumed subagent can continue the session's sequence
+   * from its persisted `messagesCount`.
    */
-  private nextSequence = 0;
+  protected nextSequence = 0;
 
-  private readonly toolExecutor: ToolExecutor;
+  /**
+   * The credentials the agent was constructed with, stored so subagent
+   * workers and session restores can reuse the parent's provider settings.
+   */
+  private readonly url: string;
+  private readonly apikey: string;
   private cwd = cwd;
+  private readonly toolExecutor: ToolExecutor;
   public projectDirectoryName = '';
   protected contextWindow: number = 0;
   public contextWindowUsed: number = 0;
@@ -198,6 +216,12 @@ export class BabyPandaAgent extends EventEmitter {
   private permissionWaiters = new Map<string, (granted: boolean) => void>(); // tool call id - permissionGranted
   private readonly activeSubAgents = new Set<PermissionAwareAgent>();
   private alwaysAllowBash = false; // when close session we reset this variable thats why not stored in db
+  /**
+   * Metadata snapshot of this session's child (subagent) sessions, loaded
+   * once in `init()`. Metadata only: workers are created on first send, never
+   * here, so resuming a parent session never spawns or resumes subagent work.
+   */
+  public readonly subAgents: Record<string, SubAgentRecord> = {};
   /**
    * Handles of the background shell processes this agent started, keyed by
    * the process id handed to the model.
@@ -235,6 +259,8 @@ export class BabyPandaAgent extends EventEmitter {
 
   constructor({ url, apikey }: UrlApi, sessionId: string) {
     super();
+    this.url = url;
+    this.apikey = apikey;
     this.abortController = new AbortController();
     this.sessionId = sessionId;
     this.projectDirectoryName = process.cwd().replaceAll('/', '-').replace('-', '');
@@ -300,6 +326,32 @@ export class BabyPandaAgent extends EventEmitter {
     // messages so the images array can locate images by sequence.
     this.nextSequence = (await getSession(this.sessionId))?.[0]?.messagesCount ?? 0;
     this.messages = await this.createContext();
+    // Hydrate child-session metadata: full rows of every subagent session
+    // whose parent is this session. Lazy by design -- nothing is spawned or
+    // resumed here; workers are created on first send. A database failure
+    // must not break the main session, so it is logged and the record stays
+    // empty instead.
+    try {
+      const children = await getSessionsByParentSessionId(this.sessionId);
+      for (const row of children) {
+        this.subAgents[row.id] = {
+          sessionId: row.id,
+          name: row.name ?? 'subagent',
+          purpose: (row.purpose as SubAgentPurpose | null) ?? 'General',
+          provider: row.provider ?? null,
+          model: row.model ?? null,
+          reasoningEffort: row.reasoningEffort ?? null,
+        };
+      }
+    } catch (err) {
+      await logError(
+        LogType.agent,
+        this.projectDirectoryName,
+        this.sessionId,
+        'failed to load child sessions',
+        err,
+      );
+    }
     await this.imageWindow.verify();
   }
 
@@ -528,7 +580,12 @@ export class BabyPandaAgent extends EventEmitter {
     }
     this.numberOfMessages = session[0].messagesCount;
   }
-  private async getMessageHistory(index: number = 0): Promise<MessagesArray> {
+  /**
+   * Loads persisted (non-system) history for this session and threads the
+   * stable DB `sequence` onto each in-memory message. `protected` so a
+   * resumed subagent can reuse the exact history path the base agent uses.
+   */
+  protected async getMessageHistory(index: number = 0): Promise<MessagesArray> {
     const messageHistoryFromDb = await getMessages(this.sessionId, index);
     // Stored rows may miss `role` (or hold legacy tool-message content), so
     // every entry is normalized before the history is used for LLM requests.

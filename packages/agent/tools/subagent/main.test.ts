@@ -13,7 +13,9 @@ describe('Tests for listed toolsed to subagents', () => {
       url: '',
       apikey: '',
       purpose: 'Explore',
-      sessionId: '',
+      parentSessionId: '',
+      sessionId: 'test-subagent-session',
+      subagentName: 'test-subagent',
       model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
       reasoningEffort: ReasoningEffort.none,
     });

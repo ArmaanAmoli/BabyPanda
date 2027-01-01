@@ -42,6 +42,8 @@ mock.module('@baby-panda/db', () => ({
   },
   getSession: async () => [sessionRow],
   getSessionsByProjectDirectory: async () => [],
+  getSessionsByParentSessionId: async () => [],
+  subAgentNameExists: async () => false,
   renameSession: async () => ({}),
   getSessionName: async () => null,
   getCompactionSummaries: async () => [],

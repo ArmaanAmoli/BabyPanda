@@ -695,6 +695,25 @@ export const SubAgentEventSchema = z.object({
 export type SubAgentEvent = z.infer<typeof SubAgentEventSchema>;
 
 /**
+ * Metadata snapshot of a subagent session, rehydrated into the parent agent
+ * at startup. The DB row is the source of truth; no worker is spawned from
+ * this record -- workers are created on first send.
+ */
+export const SubAgentRecordSchema = z.object({
+  sessionId: z.string(),
+  name: z.string(),
+  /**
+   * Nullable: legacy rows predate the column. Falls back to 'General' when
+   * hydrated, so the parent always stores a usable purpose.
+   */
+  purpose: SubAgentPurposeSchema.or(z.string()).nullish(),
+  provider: z.string().nullish(),
+  model: z.string().nullish(),
+  reasoningEffort: z.string().nullish(),
+});
+export type SubAgentRecord = z.infer<typeof SubAgentRecordSchema>;
+
+/**
  * Arguments for the `view_image` tool: read an image file off disk so the
  * model can see it. Handled natively by the tool executor; the tool result
  * carries only a status line, while the image itself is sent as a user message.

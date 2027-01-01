@@ -47,7 +47,7 @@ This PDR specifies an **async (background) subagent** mode — similar to Claude
 - Async subagents **cannot spawn async** subagents; they may spawn **sync** ones (the `sub_agent` tool is forced to `async:false` inside an async subagent).
 - No hard cap on concurrent async subagents.
 - Purpose-based tool restrictions + purpose system prompt are kept (Explore/Plan read-only; General = base tools minus recursive async).
-- **Duplicate names**: the `session` table has a unique index on `(project_directory, name)`; auto-disambiguate duplicate subagent names with a suffix rather than failing.
+- **Duplicate names**: the `session` table has a unique index on `(project_directory, name)` for mains only (`parent_session_id IS NULL`); per-parent uniqueness is enforced by the partial index `session_parent_name_unique` (`parent_session_id IS NOT NULL`). A create-time check (`subAgentNameExists`) returns a fail-fast structured tool error on collision — no auto-suffix.
 
 ### 4.3 Reporting to the parent
 
@@ -122,7 +122,7 @@ Four tools: **`send_to_subagent`**, **`list_subagents`**, **`kill_subagent`**, *
 ## 8. Known limitations / edge cases
 
 - Permission prompts block indefinitely (no timeout) — accepted for v1.
-- Duplicate subagent names are auto-suffixed.
+- Duplicate subagent names return a fail-fast structured tool error (no auto-suffix).
 - Resuming a subagent interrupted mid-turn relies on the interrupted-history repair (§4.7).
 - Async subagents share the parent process/event loop (no worker isolation); a long-running subagent interleaves with the parent.
 
