@@ -37,7 +37,7 @@ export async function imagePathToURL(path: string): Promise<string> {
     size = stats.size;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`cannot read image at ${resolved}: ${reason}`);
+    throw new Error(`cannot read image at ${resolved}: ${reason}`, {cause: error});
   }
   if (size === 0) {
     throw new Error(`cannot read image at ${resolved}: file is empty`);
@@ -54,7 +54,7 @@ export async function imagePathToURL(path: string): Promise<string> {
     dataUrl = await Bun.file(resolved).image().dataurl();
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`cannot decode ${resolved} as an image: ${reason}`);
+    throw new Error(`cannot decode ${resolved} as an image: ${reason}`, {cause: error});
   }
   const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
   if (base64.length > VIEW_IMAGE_MAX_DATA_URL_BYTES) {
