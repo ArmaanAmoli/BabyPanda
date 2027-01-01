@@ -26,6 +26,7 @@ export interface RawReplyChunkFromLLM {
 function applyUsage(agent: BabyPandaAgent, usage: Record<string, unknown>) {
   const promptTokens = usage.prompt_tokens;
   const totalTokens = usage.total_tokens;
+  const completionTokens = usage.completion_tokens;
 
   const used =
     typeof promptTokens === 'number' && Number.isFinite(promptTokens)
@@ -51,6 +52,18 @@ function applyUsage(agent: BabyPandaAgent, usage: Record<string, unknown>) {
       `provider reported ${used} tokens against a ${contextWindow}-token context window`,
     );
   }
+
+  // For display token_usage: use provider's completion_tokens for this request
+  // in place of the estimate. Do not add both, and do not sum repeated usage
+  // chunks from one request (the last one wins).
+  if (
+    typeof completionTokens === 'number' &&
+    Number.isFinite(completionTokens) &&
+    completionTokens >= 0
+  ) {
+    // Replace this request's estimate with the provider's actual count
+    agent.replaceRequestEstimateWithActual(completionTokens);
+  }
 }
 
 export const getContent = (encoded: string, agent?: BabyPandaAgent): RawReplyChunkFromLLM => {
@@ -67,9 +80,9 @@ export const getContent = (encoded: string, agent?: BabyPandaAgent): RawReplyChu
     const delta = firstChoice?.delta ?? {};
     const tool_calls_raw = delta.tool_calls;
     const reasoning_content =
-      delta.reasoning_content !== undefined ? `${delta.reasoning_content}` : '';
+      typeof delta.reasoning_content === 'string' ? delta.reasoning_content : '';
 
-    const content = delta.content !== undefined ? `${delta.content}` : '';
+    const content = typeof delta.content === 'string' ? delta.content : '';
     const finish_reason = (firstChoice?.finish_reason ?? null) as FinishReason;
 
     let tool_calls: AgentToolCallUncertain[] = [];

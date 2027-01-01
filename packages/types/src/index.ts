@@ -295,6 +295,8 @@ export const WsEventTypeSchema = z.enum([
   'subagent',
   'mcp',
   'background',
+  'reasoning_end',
+  'token_usage',
 ]);
 
 export const WsEventTypes = WsEventTypeSchema.enum;
@@ -422,6 +424,22 @@ export const WsEventMessageSchema = z.discriminatedUnion('eventType', [
     action: z.enum(['list', 'kill', 'killAll']),
     processId: z.string().optional(),
   }),
+  // Server -> CLI: a reasoning segment finished. Emitted before the first
+  // content or tool-call delta that follows it, or in finalizeStream if
+  // neither comes. `durationMs` is the time from the first reasoning delta
+  // to that boundary.
+  BaseSchema.extend({
+    eventType: z.literal(WsEventTypeSchema.enum.reasoning_end),
+    durationMs: z.number().int().nonnegative(),
+  }),
+  // Server -> CLI: token usage update for the current turn. Emitted at most
+  // ~4 times per second during streaming and once at the end of each
+  // request. `outputTokens` is the turn total so far (finished requests +
+  // current estimate). Compaction and subagent tokens are excluded.
+  BaseSchema.extend({
+    eventType: z.literal(WsEventTypeSchema.enum.token_usage),
+    outputTokens: z.number().int().nonnegative(),
+  }),
 ]);
 
 /**
@@ -466,8 +484,12 @@ export const WsCommonMessageSchema = z.object({
 export type WsCommonMessage = z.infer<typeof WsCommonMessageSchema>;
 
 /** Strips control characters so a rendered name can never break a row. */
+// Build the control-characters character class dynamically to avoid
+// embedding literal control characters in the source (eslint no-control-regex).
+const controlChars = Array.from({length: 32}, (_, i) => String.fromCharCode(i)).join('')
+  + Array.from({length: 32}, (_, i) => String.fromCharCode(127 + i)).join('');
 const stripControlChars = (value: string): string =>
-  value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+  value.replace(new RegExp(`[${controlChars}]`, 'gu'), '');
 
 export const BackgroundProcessSchema = z.object({
   processId: z.string(),
@@ -686,6 +708,8 @@ export const SubAgentEventSchema = z.object({
     'start',
     'content',
     'reasoning_content',
+    'reasoning_end',
+    'token_usage',
     'tool_call',
     'tool_result',
     'error',
@@ -699,6 +723,10 @@ export const SubAgentEventSchema = z.object({
   reasoningEffort: z.enum(ReasoningEffort).optional(),
   /** `content`, `reasoning_content` and `error` payloads. */
   content: z.string().optional(),
+  /** `reasoning_end` only. */
+  durationMs: z.number().int().nonnegative().optional(),
+  /** `token_usage` only. */
+  outputTokens: z.number().int().nonnegative().optional(),
   /** `tool_call` only. */
   toolCalls: z.array(WsToolCallRequestSchema).optional(),
   /** `tool_result` only. */

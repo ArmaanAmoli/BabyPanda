@@ -80,7 +80,7 @@ describe('responding activity', () => {
 	test('compaction is drawn as its own verb', async () => {
 		const row = await renderRow({responding: true, statusLabel: 'Compacting'});
 		expect(row).toContain('Compacting…');
-		// It is its own word, not one of the seasonal verbs.
+		// It is its own word, not one of the responding verbs.
 		expect(findVerb(row)).toBeUndefined();
 	});
 

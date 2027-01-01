@@ -2,6 +2,8 @@ import {describe, expect, test} from 'bun:test';
 import {ContentType, Role} from '@baby-panda/types';
 import type {ChatMessage, MessagesContext} from '../types';
 import {appendMessageHistory, appendStreamChunk} from './appendMessageHistory';
+import {buildViewPortMessages} from './viewPortMessages';
+import {buildTranscriptBoxes} from './responseSlots';
 
 /** A MessagesContext backed by a plain array, no React needed. */
 function makeContext(): {
@@ -105,5 +107,112 @@ describe('appendStreamChunk', () => {
 		expect(original[0]?.content).toBe('a');
 		expect(next[0]?.content).toBe('ab');
 		expect(next[0]).not.toBe(original[0]);
+	});
+});
+
+describe('iteration merge (content/reasoning interleaved)', () => {
+	test('content, reasoning, content collapses to one content entry and one reasoning entry', () => {
+		const first = appendStreamChunk([], ContentType.content, 'All');
+		const second = appendStreamChunk(
+			first,
+			ContentType.reasoning_content,
+			'\n',
+		);
+		const third = appendStreamChunk(
+			second,
+			ContentType.content,
+			' checks pass.',
+		);
+		expect(third).toHaveLength(2);
+		expect(third[0]?.role).toBe(ContentType.content);
+		expect(third[0]?.content).toBe('All checks pass.');
+		expect(third[1]?.role).toBe(ContentType.reasoning_content);
+		expect(third[1]?.content).toBe('\n');
+	});
+
+	test('a tool-call batch between two content chunks keeps them split', () => {
+		const first = appendStreamChunk([], ContentType.content, 'looked at');
+		const second = appendStreamChunk(
+			first,
+			ContentType.tool_call,
+			'{"id":"1","name":"read","arguments":{}}',
+		);
+		const third = appendStreamChunk(second, ContentType.content, ' the files');
+		expect(third.map(message => message.role)).toEqual([
+			ContentType.content,
+			ContentType.tool_call,
+			ContentType.content,
+		]);
+		expect(third[2]?.content).toBe(' the files');
+	});
+
+	test('a user message between two content chunks keeps them split', () => {
+		const first = appendStreamChunk([], ContentType.content, 'part one');
+		const second = appendStreamChunk(first, Role.user, 'interjected');
+		const third = appendStreamChunk(second, ContentType.content, ' part two');
+		expect(third.map(message => message.role)).toEqual([
+			ContentType.content,
+			Role.user,
+			ContentType.content,
+		]);
+	});
+
+	test('an error between two content chunks keeps them split', () => {
+		const first = appendStreamChunk([], ContentType.content, 'before');
+		const second = appendStreamChunk(first, ContentType.error, 'boom');
+		const third = appendStreamChunk(second, ContentType.content, ' after');
+		expect(third.map(message => message.role)).toEqual([
+			ContentType.content,
+			ContentType.error,
+			ContentType.content,
+		]);
+	});
+
+	test('a merged content entry keeps the createdAt of its first chunk', () => {
+		const first = appendStreamChunk([], ContentType.content, 'All');
+		const createdAt = first[0]?.createdAt;
+		const third = appendStreamChunk(
+			appendStreamChunk(first, ContentType.reasoning_content, '\n'),
+			ContentType.content,
+			' checks pass.',
+		);
+		expect(third[0]?.createdAt).toBe(createdAt);
+	});
+
+	test('the two content boxes of one iteration render as a single box after the merge', () => {
+		const messages = appendStreamChunk(
+			appendStreamChunk(
+				appendStreamChunk([], ContentType.content, 'All'),
+				ContentType.reasoning_content,
+				'\n',
+			),
+			ContentType.content,
+			' checks pass.',
+		);
+		const boxes = buildTranscriptBoxes(messages);
+		expect(boxes).toEqual([
+			{kind: 'reasoning', indices: [1]},
+			{kind: 'content', indices: [0]},
+		]);
+	});
+});
+
+describe('render: content and reasoning merged across interleaved chunks', () => {
+	test('"All" + reasoning "\\n" + " checks pass." produces one content line', () => {
+		const messages = appendStreamChunk(
+			appendStreamChunk(
+				appendStreamChunk([], ContentType.content, 'All'),
+				ContentType.reasoning_content,
+				'\n',
+			),
+			ContentType.content,
+			' checks pass.',
+		);
+		const viewport = buildViewPortMessages(messages, 120);
+		const contentLines = viewport
+			.filter(message => message.role === ContentType.content)
+			.flatMap(message => message.lines);
+		expect(contentLines).toHaveLength(1);
+		expect(contentLines[0]?.content).toContain('All checks pass.');
 	});
 });

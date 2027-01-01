@@ -338,11 +338,14 @@ export function buildChatMessages(messagesList: unknown[]): ChatMessage[] {
 			// Assistant messages carry their reasoning inline; render it as a
 			// separate entry so its styling matches the streamed reasoning chunks.
 			const reasoning = record.reasoning_content;
+			const reasoningDurationMs = record.reasoning_duration_ms;
 			if (typeof reasoning === 'string' && reasoning.length > 0) {
 				entries.push({
 					role: ContentType.reasoning_content,
 					content: reasoning,
 					createdAt: null,
+					durationMs: typeof reasoningDurationMs === 'number' ? reasoningDurationMs : undefined,
+					reasoningDone: true,
 				});
 			}
 			if (content.length > 0) {

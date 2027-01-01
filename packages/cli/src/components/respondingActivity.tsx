@@ -1,11 +1,12 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Text} from 'ink';
+import {Text, Box} from 'ink';
 import {
 	RESPONDING_VERBS,
 	getVerbColor,
 	randomSeasonColor,
 } from '../utils/respondingVerbs';
 import {shimmerCharColor, shimmerPosition} from '../utils/shimmer';
+import {formatBracket} from '../utils/reasoningFormat';
 
 /** Milliseconds between two frames of the gloss animation. */
 const ANIMATION_FRAME_MS = 70;
@@ -60,7 +61,7 @@ function useAnimationTick(active: boolean, intervalMs: number): number {
  * It rotates only when `activityKey` changes, i.e. when the stream switches
  * between prose and thinking or a new tool call is appended. While idle the
  * latest key is kept in sync, so merely toggling `active` never rotates the
- * word on its own.
+ * verb on its own.
  */
 function useRespondingVerb(active: boolean, activityKey: string): string {
 	const [verb, setVerb] = useState(() => pickVerb());
@@ -109,6 +110,10 @@ export interface RespondingActivityProps {
 	 * rotates whenever this changes.
 	 */
 	activityKey: string;
+	/** Turn start time (epoch ms) for the bracket timer. */
+	turnStartTime?: number;
+	/** Current output token count for the bracket. */
+	turnOutputTokens?: number;
 }
 
 /**
@@ -117,11 +122,16 @@ export interface RespondingActivityProps {
  * compaction owns the run, `Compacting` in a randomly rolled season colour;
  * while a permission prompt owns the run, that state in plain dim text. Renders
  * nothing while idle.
+ *
+ * The bracket (time · tokens) is shown in Responding, Compacting, and
+ * Awaiting permission states. Only the verb shimmers; the bracket is dim.
  */
 export function RespondingActivity({
 	responding,
 	statusLabel,
 	activityKey,
+	turnStartTime,
+	turnOutputTokens = 0,
 }: RespondingActivityProps) {
 	const isResponding = responding && statusLabel === 'Responding';
 	const isCompacting = responding && statusLabel === 'Compacting';
@@ -139,22 +149,37 @@ export function RespondingActivity({
 			? {word: `Compacting${VERB_ELLIPSIS}`, color: compactionColor}
 			: null;
 
+	const now = Date.now();
+	const durationMs = turnStartTime ? now - turnStartTime : 0;
+	const bracket = formatBracket(durationMs, turnOutputTokens);
+
 	if (shimmer) {
 		const characters = Array.from(shimmer.word);
 		const position = shimmerPosition(tick, characters.length);
 		return (
-			<Text wrap="truncate">
-				{characters.map((character, index) => (
-					<Text
-						key={index}
-						color={shimmerCharColor(shimmer.color, index, position)}
-					>
-						{character}
-					</Text>
-				))}
-			</Text>
+			<Box flexDirection="row" height={1} flexShrink={0}>
+				<Text wrap="truncate">
+					{characters.map((character, index) => (
+						<Text
+							key={index}
+							color={shimmerCharColor(shimmer.color, index, position)}
+						>
+							{character}
+						</Text>
+					))}
+				</Text>
+				<Text> </Text>
+				<Text dimColor wrap="truncate">{bracket}</Text>
+			</Box>
 		);
 	}
 
-	return <Text dimColor>{statusLabel}</Text>;
+	// Awaiting permission: plain dim label + bracket
+	return (
+		<Box flexDirection="row" height={1} flexShrink={0}>
+			<Text dimColor>{statusLabel}</Text>
+			<Text> </Text>
+			<Text dimColor wrap="truncate">{bracket}</Text>
+		</Box>
+	);
 }

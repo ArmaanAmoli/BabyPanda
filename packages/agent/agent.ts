@@ -212,6 +212,25 @@ export class BabyPandaAgent extends EventEmitter {
   // this one is reversible via setBypassPermissions.
   private bypassPermissions = false;
 
+  // Reasoning timing: set at first reasoning_content delta, cleared at
+  // reasoning_end or turn end. Used to emit reasoning_end with durationMs.
+  private reasoningStartMs: number | null = null;
+  private reasoningAccumulatedMs = 0;
+  private reasoningEnded = false;
+
+  // Token estimation for the current turn: finished requests + current
+  // request estimate. Reset at turn start (idle -> responding).
+  protected turnOutputTokens = 0;
+  protected currentRequestEstimate = 0;
+  private lastUsageReportAt = 0;
+
+  /** Called by applyUsage when provider reports completion_tokens. */
+  replaceRequestEstimateWithActual(completionTokens: number): void {
+    this.turnOutputTokens = this.turnOutputTokens - this.currentRequestEstimate + completionTokens;
+    this.currentRequestEstimate = completionTokens;
+    this.emit(WsEventTypes.token_usage, { outputTokens: this.turnOutputTokens });
+  }
+
   instructions: string;
   model: string;
   provider: ProvidersEnum;
@@ -812,7 +831,28 @@ export class BabyPandaAgent extends EventEmitter {
     this.isRunning = false;
   }
 
+  /** Estimate output tokens from character count (ceil(chars / 4)). */
+  private estimateTokens(chars: number): number {
+    return Math.ceil(chars / 4);
+  }
+
+  /** Emit token_usage if ~250ms have passed since last report. */
+  private maybeEmitTokenUsage(): void {
+    const now = Date.now();
+    if (now - this.lastUsageReportAt >= 250) {
+      this.lastUsageReportAt = now;
+      this.emit(WsEventTypes.token_usage, { outputTokens: this.turnOutputTokens });
+    }
+  }
+
   private async loop() {
+    // Reset turn-scoped state at the start of a new turn (idle -> responding)
+    this.turnOutputTokens = 0;
+    this.currentRequestEstimate = 0;
+    this.lastUsageReportAt = 0;
+    this.reasoningAccumulatedMs = 0;
+    this.reasoningEnded = false;
+
     // let finalBreak: boolean = false;
     const continuePrompt: UserMessage = {
       role: Role.user,
@@ -995,6 +1035,16 @@ export class BabyPandaAgent extends EventEmitter {
         let firstChunkAt: number | null = null;
         const regex = /^data:\s/;
 
+        const emitReasoningEnd = () => {
+          if (this.reasoningStartMs !== null && !this.reasoningEnded) {
+            this.reasoningAccumulatedMs += Date.now() - this.reasoningStartMs;
+            const durationMs = this.reasoningAccumulatedMs;
+            this.reasoningStartMs = null;
+            this.reasoningEnded = true;
+            this.emit(WsEventTypes.reasoning_end, { durationMs });
+          }
+        };
+
         const processLine = (rawLine: string) => {
           let line = rawLine.trim();
           if (!regex.test(line)) return;
@@ -1016,11 +1066,40 @@ export class BabyPandaAgent extends EventEmitter {
           }
           fullReply = appendResponse(fullReply, content);
 
-          if (content.content.length > 0) {
-            this.emit(ContentType.content, content.content);
-          }
+          // Track reasoning timing: start at first reasoning_content delta
           if (content.reasoning_content.length > 0) {
+            if (this.reasoningStartMs === null && !this.reasoningEnded) {
+              this.reasoningStartMs = Date.now();
+            }
             this.emit(ContentType.reasoning_content, content.reasoning_content);
+            // Estimate tokens from reasoning content
+            const delta = this.estimateTokens(content.reasoning_content.length);
+            this.currentRequestEstimate += delta;
+            this.turnOutputTokens += delta;
+            this.maybeEmitTokenUsage();
+          }
+
+          // First content or tool-call delta after reasoning ends the segment
+          if (content.content.length > 0) {
+            emitReasoningEnd();
+            this.emit(ContentType.content, content.content);
+            const delta = this.estimateTokens(content.content.length);
+            this.currentRequestEstimate += delta;
+            this.turnOutputTokens += delta;
+            this.maybeEmitTokenUsage();
+          }
+
+          // Tool call arguments also count toward tokens
+          if (content.tool_calls.length > 0) {
+            emitReasoningEnd();
+            for (const tc of content.tool_calls) {
+              if (tc.function?.arguments) {
+                const delta = this.estimateTokens(tc.function.arguments.length);
+                this.currentRequestEstimate += delta;
+                this.turnOutputTokens += delta;
+              }
+            }
+            this.maybeEmitTokenUsage();
           }
         };
 
@@ -1045,6 +1124,13 @@ export class BabyPandaAgent extends EventEmitter {
           response.response?.data.destroy?.();
           processLine(buffer);
           buffer = '';
+          // If reasoning was still ongoing when the stream ended, close it now
+          if (this.reasoningStartMs !== null && !this.reasoningEnded) {
+            this.reasoningAccumulatedMs += Date.now() - this.reasoningStartMs;
+            this.reasoningStartMs = null;
+            this.reasoningEnded = true;
+            this.emit(WsEventTypes.reasoning_end, { durationMs: this.reasoningAccumulatedMs });
+          }
           if (fullReply.tool_calls.length > 0) toolCall = true;
 
           if (this.llmRawReplyIsEmpty(fullReply)) {
@@ -1073,7 +1159,12 @@ export class BabyPandaAgent extends EventEmitter {
             reasoning_content: fullReply.reasoning_content,
             tool_calls: normalizeToolCalls(fullReply.tool_calls),
           };
-          await this.persistMessage(JSON.stringify(assistantMessage), Role.assistant);
+          // Persist reasoning duration in the assistant message JSON for resume
+          const assistantMessageWithDuration = {
+            ...assistantMessage,
+            reasoning_duration_ms: this.reasoningAccumulatedMs > 0 ? this.reasoningAccumulatedMs : undefined,
+          };
+          await this.persistMessage(JSON.stringify(assistantMessageWithDuration), Role.assistant);
           this.messages.push(assistantMessage);
 
           if (toolCall) {
@@ -1205,6 +1296,14 @@ export class BabyPandaAgent extends EventEmitter {
         retryAttempts = isRetrying ? retryAttempts + 1 : retryAttempts;
       });
 
+      // Emit final token_usage for this request
+      this.emit(WsEventTypes.token_usage, { outputTokens: this.turnOutputTokens });
+
+      // Reset per-request estimate for the next request in the same turn
+      this.currentRequestEstimate = 0;
+      // Reasoning can resume in a later request: allow a new segment
+      this.reasoningEnded = false;
+
       // if no errors occured and we were in retry attemp reset retry settings
       if (!errorInThisIteration) {
         isRetrying = false;
@@ -1212,6 +1311,7 @@ export class BabyPandaAgent extends EventEmitter {
       }
       // only abort if userMessage queue is empty
       if (this.userMessageQueue.length === 0 && toBreak) {
+        // Mark all reasoning entries as done at turn end (including errors)
         this.isRunning = false;
         this.emit('end');
         break;

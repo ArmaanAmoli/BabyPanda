@@ -5,8 +5,8 @@ import React, {createContext, useCallback, useMemo, useState} from 'react';
  * ToolCallUi) so the ChatBox can compute item heights and the keyboard handler
  * can toggle the focused block. Keys are the group's first message index.
  *
- * A block is expanded unless it has been explicitly collapsed, so a fresh
- * session always shows reasoning and a reload never hides it.
+ * A block is expanded only when explicitly set (=== true). Default is collapsed.
+ * This applies to new, resumed and subagent transcripts.
  */
 interface ReasoningUiContextValue {
 	expandedReasoning: Record<string, boolean>;
@@ -24,13 +24,13 @@ export function ReasoningUiProvider({children}: {children: React.ReactNode}) {
 	>({});
 
 	const isReasoningExpanded = useCallback(
-		(key: string) => expandedReasoning[key] !== false,
+		(key: string) => expandedReasoning[key] === true,
 		[expandedReasoning],
 	);
 	const toggleReasoning = useCallback((key: string) => {
 		setExpandedReasoning(previous => ({
 			...previous,
-			[key]: previous[key] === false,
+			[key]: previous[key] === true ? false : true,
 		}));
 	}, []);
 

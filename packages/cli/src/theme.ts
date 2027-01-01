@@ -21,12 +21,6 @@ export const ERROR_TEXT = '#d65851';
 /** Primary text: tool verbs, prompt cursor, skill glyph, menu titles. */
 export const TEXT_WHITE = '#ffffff';
 
-/**
- * Reasoning glyph accent, shared by the streaming spinner and the `∴` marker
- * that replaces it, so the glyph reads as one element across the transition.
- */
-export const REASONING_ACCENT = '#863737';
-
 /** Assistant message glyph. */
 export const ASSISTANT_GLYPH = '#7e7474';
 

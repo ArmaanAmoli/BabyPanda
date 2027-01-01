@@ -1997,3 +1997,44 @@ describe('shell permission bypass', () => {
     expect(agent.getModelState().bypassPermissions).toBe(false);
   });
 });
+
+describe('reasoning and content in a single delta', () => {
+  test('reasoning is emitted before the content of the same delta', async () => {
+    const agent = new BabyPandaAgent(
+      { url: 'http://127.0.0.1:1/v1/chat/completions', apikey: 'test-key' },
+      'test-session-emission-order',
+    );
+    // One delta carrying both fields (the observed reasoning→content switch
+    // shape), then a content-only delta, then the end of the stream.
+    agent.client.chatCompletion = (async () => ({
+      response: {
+        data: Readable.from([
+          'data: {"choices":[{"delta":{"reasoning_content":"thinking","content":"answer"},"finish_reason":null}]}\n\n',
+          'data: {"choices":[{"delta":{"content":" continues"},"finish_reason":"stop"}]}\n\n',
+          'data: [DONE]\n\n',
+        ]),
+      },
+      systemError: false,
+    })) as unknown as typeof agent.client.chatCompletion;
+
+    const order: string[] = [];
+    agent.on(ContentType.reasoning_content, (chunk: string) =>
+      order.push(`reasoning:${chunk}`),
+    );
+    agent.on(ContentType.content, (chunk: string) =>
+      order.push(`content:${chunk}`),
+    );
+    agent.on(WsEventTypes.reasoning_end, (payload: { durationMs: number }) =>
+      order.push(`reasoning_end:${payload.durationMs}`),
+    );
+
+    await agent.message({ role: Role.user, content: 'hi' });
+
+    // A mixed delta must produce reasoning first, then the segment end,
+    // then the content.
+    expect(order[0]).toBe('reasoning:thinking');
+    expect(order[1]).toMatch(/^reasoning_end:\d+$/);
+    expect(order[2]).toBe('content:answer');
+    expect(order[3]).toBe('content: continues');
+  });
+});

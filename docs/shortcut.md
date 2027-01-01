@@ -137,7 +137,7 @@ Active while the chat area has focus.
 | ----------- | ----------------------------------------------- |
 | `↑` / `↓`   | Move focus between message groups               |
 | `y`         | Copy the focused message group to the clipboard |
-| `Space`     | Expand or collapse the focused tool-call group  |
+| `Space`     | Expand or collapse the focused reasoning block or tool-call group |
 | Mouse wheel | Scroll the conversation                         |
 
 Wheel scrolling chains outwards: once the innermost region under the cursor is
@@ -175,11 +175,13 @@ Shown when the agent asks to run a tool.
 
 ## Mouse
 
-| Target                         | Action                                 |
-| ------------------------------ | -------------------------------------- |
-| Tool-call bullet or header row | Toggle the group, a diff, or a command |
-| Tool-call bullet               | Hovering highlights it                 |
-| Prompt box, chat area          | Wheel scroll, as described above       |
+| Target                         | Action                                                        |
+| ------------------------------ | ----------------------------------------------------------- |
+| Tool-call bullet or header row | Toggle the group, a diff, or a command                      |
+| The `✻ Thought for X` line     | Expand or collapse the reasoning block                      |
+| The `(time · tokens)` bracket  | While reasoning streams, show or hide the live reasoning      |
+| Tool-call bullet               | Hovering highlights it                                        |
+| Prompt box, chat area          | Wheel scroll, as described above                              |
 
 ## Slash commands
 

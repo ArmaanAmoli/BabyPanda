@@ -40,6 +40,11 @@ import {
   blobToDataUrl,
   dataUrlToBlob,
 } from './src/imageStore';
+import {
+  formatDuration,
+  formatTokens,
+  formatBracket,
+} from './src/reasoningFormat';
 export type {
   McpScope,
   McpDirs,
@@ -81,4 +86,7 @@ export {
   store,
   blobToDataUrl,
   dataUrlToBlob,
+  formatDuration,
+  formatTokens,
+  formatBracket,
 };
