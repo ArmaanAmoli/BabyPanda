@@ -1,4 +1,4 @@
-import { type ColumnBaseConfig, type ColumnType, type TableConfig } from 'drizzle-orm';
+import { type ColumnBaseConfig, type ColumnType, sql, type TableConfig } from 'drizzle-orm';
 import {
   integer,
   sqliteTable,
@@ -41,6 +41,7 @@ export const Session: SQLiteTableWithColumns<
     provider: SessionColumn<string | null>;
     model: SessionColumn<string | null>;
     reasoningEffort: SessionColumn<ReasoningEffort | null>;
+    purpose: SessionColumn<string | null>;
     mcpServers: SessionColumn<string | null>;
   }>
 > = sqliteTable(
@@ -72,6 +73,10 @@ export const Session: SQLiteTableWithColumns<
     provider: text('provider'),
     model: text('model'),
     reasoningEffort: text('reasoning_effort').$type<ReasoningEffort>(),
+    // Subagent run metadata: the purpose the subagent was started with, the
+    // provider and model it runs on, and its reasoning effort. Nullable so
+    // legacy rows (and main sessions, which are not subagents) have none.
+    purpose: text('purpose'),
     // MCP servers this session has connected, as a JSON array of
     // {name, scope}. Nullable because sessions created before the column
     // existed have no stored connections; the agent then starts with none.
@@ -80,8 +85,14 @@ export const Session: SQLiteTableWithColumns<
   },
   (table) => [
     // A label only has to be unique inside one folder: two projects may both
-    // call a session "untitled-1" without colliding.
-    uniqueIndex('session_project_directory_name_unique').on(table.projectDirectory, table.name),
+    // call a session "untitled-1" without colliding. Applies to main
+    // sessions (parent_session_id IS NULL) only: subagent children are
+    // unique within one parent via session_parent_name_unique, so children
+    // of different parents may share a label in the same project directory.
+    uniqueIndex('session_project_directory_name_unique')
+      .on(table.projectDirectory, table.name)
+      .where(sql`parent_session_id IS NULL`),
+    uniqueIndex('session_parent_name_unique').on(table.parentSessionId, table.name).where(sql`parent_session_id IS NOT NULL`),
   ],
 );
 

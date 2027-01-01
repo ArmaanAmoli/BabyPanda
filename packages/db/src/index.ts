@@ -11,6 +11,8 @@ import {
   touchSession as touchSessionMethod,
   getSession as getSessionMethod,
   getSessionsByProjectDirectory as getSessionsByProjectDirectoryMethod,
+  getSessionsByParentSessionId as getSessionsByParentSessionIdMethod,
+  subAgentNameExists as subAgentNameExistsMethod,
   renameSession as renameSessionMethod,
   getSessionName as getSessionNameMethod,
   getCompactionSummaries as getCompactionSummariesMethod,
@@ -54,6 +56,10 @@ export const getSession = wrapWithSQLSafeExecutor(getSessionMethod);
 export const getSessionsByProjectDirectory = wrapWithSQLSafeExecutor(
   getSessionsByProjectDirectoryMethod,
 );
+export const getSessionsByParentSessionId = wrapWithSQLSafeExecutor(
+  getSessionsByParentSessionIdMethod,
+);
+export const subAgentNameExists = wrapWithSQLSafeExecutor(subAgentNameExistsMethod);
 export const renameSession = wrapWithSQLSafeExecutor(renameSessionMethod);
 export const getSessionName = wrapWithSQLSafeExecutor(getSessionNameMethod);
 export const getCompactionSummaries = wrapWithSQLSafeExecutor(getCompactionSummariesMethod);

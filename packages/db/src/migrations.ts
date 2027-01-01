@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { migrateImageDataUrlsToBlobs } from './imageMigration';
+import { dropIsAsyncColumn } from './isAsyncMigration';
 
 /**
  * Embedded database migrations.
@@ -346,5 +347,50 @@ export const migrations: Migration[] = [
       `CREATE UNIQUE INDEX \`session_project_directory_name_unique\` ON \`session\` (\`project_directory\`, \`name\`);`,
       `PRAGMA foreign_keys=ON;`,
     ],
+  },
+  {
+    name: '20261227000000_subagent_session_purpose',
+    statements: [
+      // Subagent names are unique per parent, not per project directory, so
+      // legacy duplicate (parent_session_id, name) pairs are renamed first
+      // (each duplicate gets '-<rowid>' appended, which is unique) before the
+      // partial unique index is created. Rows without a parent (main
+      // sessions) are untouched.
+      `UPDATE \`session\` SET \`name\` = \`name\` || '-' || \`rowid\`
+WHERE \`rowid\` IN (
+  SELECT \`rowid\` FROM (
+    SELECT \`rowid\`,
+      ROW_NUMBER() OVER (
+        PARTITION BY \`parent_session_id\`, \`name\`
+        ORDER BY \`created_at\`, \`session_id\`
+      ) AS \`rn\`
+    FROM \`session\`
+    WHERE \`parent_session_id\` IS NOT NULL
+  )
+  WHERE \`rn\` > 1
+);`,
+      `ALTER TABLE \`session\` ADD \`purpose\` text;`,
+      `CREATE UNIQUE INDEX \`session_parent_name_unique\` ON \`session\` (\`parent_session_id\`, \`name\`) WHERE \`parent_session_id\` IS NOT NULL;`,
+    ],
+  },
+  {
+    name: '20261228000000_session_project_directory_name_unique_parents_only',
+    statements: [
+      // Loosen the (project_directory, name) unique index to mains only:
+      // subagent children keep per-parent uniqueness via
+      // session_parent_name_unique and may share a name with children of
+      // other parents in the same project directory.
+      `DROP INDEX IF EXISTS \`session_project_directory_name_unique\`;`,
+      `CREATE UNIQUE INDEX \`session_project_directory_name_unique\` ON \`session\` (\`project_directory\`, \`name\`) WHERE \`parent_session_id\` IS NULL;`,
+    ],
+  },
+  {
+    // Not pure SQL: SQLite has no `ALTER TABLE ... DROP COLUMN IF EXISTS`,
+    // and `is_async` exists only in the user's real DB (added out of band),
+    // never in any artifact. The conditional callback drops it on the real
+    // DB at next startup and is a no-op for fresh DBs.
+    name: '20261229000000_drop_is_async_column',
+    statements: [],
+    run: dropIsAsyncColumn,
   },
 ];

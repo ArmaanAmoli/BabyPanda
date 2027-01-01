@@ -88,28 +88,45 @@ async function nextUntitledNumber(projectDirectory: string): Promise<number> {
   return candidate;
 }
 
-export async function createSession(parentSessionId?: string) {
+/** Metadata written onto a session row when a subagent session is created. */
+export interface CreateSessionMetadata {
+  /** Desired session name. Uniqueness among siblings is asserted by the
+   * caller (`subAgentNameExists`) before this is called. */
+  name?: string;
+  purpose?: string;
+  provider?: string;
+  model?: string;
+  reasoningEffort?: string;
+}
+
+export async function createSession(parentSessionId?: string, metadata?: CreateSessionMetadata) {
   const id: string = ulid();
   const cwd = process.cwd();
   // A session is active from the moment it exists, so the column starts at the
   // same value as `createdAt` rather than null.
   const lastActiveAt = Date.now();
+  const explicitName = metadata?.name;
   // A label is unique per project directory, so two processes starting a
   // session in the same folder can pick the same number. The unique index
-  // rejects the loser, which then retries with the next free one.
+  // rejects the loser, which then retries with the next free one. An explicit
+  // name is inserted as-is: its uniqueness is settled up front by the caller.
   for (let attempt = 0; ; attempt += 1) {
-    const name = formatUntitledSessionName(await nextUntitledNumber(cwd));
+    const name = explicitName ?? formatUntitledSessionName(await nextUntitledNumber(cwd));
     try {
-      await db
-        .insert(Session)
-        .values(
-          parentSessionId
-            ? { id, parentSessionId, projectDirectory: cwd, name, lastActiveAt }
-            : { id, projectDirectory: cwd, name, lastActiveAt },
-        );
+      await db.insert(Session).values({
+        id,
+        parentSessionId,
+        projectDirectory: cwd,
+        name,
+        lastActiveAt,
+        purpose: metadata?.purpose,
+        provider: metadata?.provider,
+        model: metadata?.model,
+        reasoningEffort: metadata?.reasoningEffort as ReasoningEffort | undefined,
+      });
       return id;
     } catch (error) {
-      if (attempt >= 2 || !isUniqueViolation(error)) {
+      if (explicitName !== undefined || attempt >= 2 || !isUniqueViolation(error)) {
         throw error;
       }
     }
@@ -271,6 +288,37 @@ export async function getSessionsByProjectDirectory(projectDirectory: string) {
       ),
     );
   return sessions;
+}
+
+/**
+ * All child (subagent) sessions of one parent, full rows. No `is_async`
+ * filter: a subagent session is a subagent by virtue of its parent.
+ * Ordered by `last_active_at` ascending, i.e. spawn order.
+ */
+export async function getSessionsByParentSessionId(parentSessionId: string) {
+  const sessions = await db
+    .select()
+    .from(Session)
+    .where(eq(Session.parentSessionId, parentSessionId))
+    .orderBy(asc(Session.lastActiveAt));
+  return sessions;
+}
+
+/**
+ * True when a child session of `parentSessionId` already uses `name`.
+ * Used at creation time to enforce per-parent subagent name uniqueness
+ * fail-fast: the model gets a structured retryable error instead of an
+ * auto-suffixed name. The `session_parent_name_unique` partial index is the
+ * backstop, but this read lets us report a clean error before any worker or
+ * session is created.
+ */
+export async function subAgentNameExists(parentSessionId: string, name: string): Promise<boolean> {
+  const row = await db
+    .select({ id: Session.id })
+    .from(Session)
+    .where(and(eq(Session.parentSessionId, parentSessionId), eq(Session.name, name)))
+    .limit(1);
+  return row.length > 0;
 }
 
 /**
