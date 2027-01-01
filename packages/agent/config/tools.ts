@@ -518,7 +518,7 @@ export const baseTools: ModelTool[] = [
       parameters: {
         type: 'object',
         properties: {
-          name: {
+          subagentName: {
             type: 'string',
             description:
               'Short name for this subagent (a few words, e.g. "auth-map" or "db-review"). Shown to the user while the subagent runs and used to identify it in the interface.',
@@ -554,7 +554,7 @@ export const baseTools: ModelTool[] = [
               'Choose an effort that the selected model accepts; it is validated at runtime.',
           },
         },
-        required: ['name', 'prompt', 'purpose', 'model', 'reasoningEffort'],
+        required: ['subagentName', 'prompt', 'purpose', 'model', 'reasoningEffort'],
         additionalProperties: false,
       },
     },

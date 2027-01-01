@@ -216,7 +216,7 @@ describe('subagent bullet', () => {
 			id: 'sub-1',
 			name: 'sub_agent',
 			arguments: {
-				name: 'auth-map',
+				subagentName: 'auth-map',
 				purpose: 'Explore',
 				prompt: 'Inspect the auth flow and report the entry points.',
 			},

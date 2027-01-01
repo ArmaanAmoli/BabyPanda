@@ -633,7 +633,7 @@ export const SubAgentSchema = z.object({
    * Short human-readable label for the run, chosen by the model. Shown in
    * the prompt box view selector and the subagent view header.
    */
-  name: z.string().trim().min(1).max(48),
+  subagentName: z.string().trim().min(1).max(48),
   prompt: z.string(),
   purpose: SubAgentPurposeSchema,
   /**

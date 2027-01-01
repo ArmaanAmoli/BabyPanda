@@ -146,8 +146,9 @@ function addSkillTarget(args: Record<string, unknown>): string {
  */
 function subAgentTarget(args: Record<string, unknown>): string {
 	const name =
-		typeof args['name'] === 'string' && args['name'].trim().length > 0
-			? (args['name'] as string)
+		typeof args['subagentName'] === 'string' &&
+		args['subagentName'].trim().length > 0
+			? (args['subagentName'] as string)
 			: 'subagent';
 	const purpose =
 		typeof args['purpose'] === 'string'
