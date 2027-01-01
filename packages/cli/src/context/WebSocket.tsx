@@ -20,6 +20,7 @@ import {
 	WsToolCallRequestSchema,
 	WsToolResultEventSchema,
 } from '@baby-panda/types';
+import {z} from 'zod';
 import {useMcp} from './McpContext';
 import {useBackgroundProcesses} from './BackgroundProcessContext';
 import usePendingPermissionMessages from '../hooks/usePendingPermissionMessages';
@@ -34,10 +35,17 @@ import {
 	applyToolResult,
 	failRunningToolCalls,
 } from '../utils/toolCallHistory';
-import {z} from 'zod';
 import {useSettings} from '../hooks/useSettings';
 import {useSubAgents} from './SubAgents';
 import {getServerPort} from '@baby-panda/server';
+
+const ReasoningEndPayloadSchema = z.object({
+	durationMs: z.number().int().nonnegative(),
+});
+
+const TokenUsagePayloadSchema = z.object({
+	outputTokens: z.number().int().nonnegative(),
+});
 
 export const SocketContext = createContext<WebSocket | null>(null);
 
@@ -279,6 +287,38 @@ export function SocketProvider({children}: ReactChildPropInterface) {
 									`invalid background payload: ${JSON.stringify(payload)}`,
 									parsedProcesses.error,
 								);
+							}
+							break;
+						}
+						case WsEventTypes.reasoning_end: {
+							const parsed = ReasoningEndPayloadSchema.safeParse(payload);
+							if (parsed.success) {
+								messageContext.setMessageHistory(prev => {
+									// Find the last reasoning_content entry (may not be the last message)
+									let lastReasoningIndex = -1;
+									for (let i = prev.length - 1; i >= 0; i--) {
+										if (prev[i]?.role === 'reasoning_content') {
+											lastReasoningIndex = i;
+											break;
+										}
+									}
+									if (lastReasoningIndex === -1) return prev;
+									const next = [...prev];
+									const msg = next[lastReasoningIndex]!;
+									next[lastReasoningIndex] = {
+										...msg,
+										reasoningDone: true,
+										durationMs: (msg.durationMs ?? 0) + parsed.data.durationMs,
+									};
+									return next;
+								});
+							}
+							break;
+						}
+						case WsEventTypes.token_usage: {
+							const parsed = TokenUsagePayloadSchema.safeParse(payload);
+							if (parsed.success) {
+								setting.model.setModelState({turnOutputTokens: parsed.data.outputTokens});
 							}
 							break;
 						}

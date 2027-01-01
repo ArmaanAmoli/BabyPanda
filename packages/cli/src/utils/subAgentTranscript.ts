@@ -131,6 +131,28 @@ export function applySubAgentEvent(
 				],
 			}));
 		}
+		case 'reasoning_end': {
+			if (event.durationMs == null) return state;
+			return updateEntry(state, event, entry => {
+				// Find the index of the last reasoning_content message
+				let lastReasoningIdx = -1;
+				for (let i = entry.messages.length - 1; i >= 0; i--) {
+					if (entry.messages[i]?.role === ContentType.reasoning_content) {
+						lastReasoningIdx = i;
+						break;
+					}
+				}
+				if (lastReasoningIdx === -1) return entry;
+				const newMessages = [...entry.messages];
+				const msg = newMessages[lastReasoningIdx]!;
+				newMessages[lastReasoningIdx] = {
+					...msg,
+					reasoningDone: true,
+					durationMs: (msg.durationMs ?? 0) + event.durationMs!,
+				};
+				return { ...entry, messages: newMessages };
+			});
+		}
 		case 'end':
 			return updateEntry(state, event, entry => ({
 				...entry,

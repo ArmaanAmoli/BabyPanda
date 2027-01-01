@@ -206,6 +206,20 @@ export default function App() {
 		settings.compaction.compacting,
 		pendingPermissionMessages.length > 0,
 	);
+
+	// Turn-scoped state for the bracket: start time and token count.
+	// Reset when responding goes false -> true (new turn).
+	const [turnStartTime, setTurnStartTime] = useState<number | null>(null);
+	useEffect(() => {
+		if (responding) {
+			setTurnStartTime(Date.now());
+		} else {
+			setTurnStartTime(null);
+		}
+	}, [responding]);
+
+	// Token count from the agent (via token_usage WS event -> settings.model.turnOutputTokens)
+	const turnOutputTokens = settings.model.turnOutputTokens ?? 0;
 	// The responding verb rotates only when this changes: the stream switching
 	// between prose and thinking, or a new tool call being appended. Derived
 	// purely from the history, so it is memoised rather than recomputed (with a
@@ -1402,6 +1416,8 @@ export default function App() {
 								viewOptions={viewOptions}
 								pendingView={pendingView}
 								selectorActive={selectorActive}
+								turnStartTime={turnStartTime ?? undefined}
+								turnOutputTokens={turnOutputTokens}
 							/>
 						</Box>
 					)}

@@ -22,11 +22,17 @@ export interface ReactChildPropInterface {
  * Display message for the chat UI. History fetched from the server uses the
  * `Role` enum, while live stream chunks arriving over the WebSocket use the
  * `ContentType` enum (content / reasoning_content), so both are allowed here.
+ *
+ * For reasoning_content messages:
+ * - `durationMs`: accumulated reasoning time in milliseconds (set on reasoning_end)
+ * - `reasoningDone`: whether this reasoning segment has finished
  */
 export type ChatMessage = {
 	role: Role | ContentType;
 	content: string;
 	createdAt: number | null;
+	durationMs?: number;
+	reasoningDone?: boolean;
 };
 
 export enum ComponentName {

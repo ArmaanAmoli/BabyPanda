@@ -65,7 +65,7 @@ const page: DocPage = {
     { kind: 'heading', level: 3, text: 'Reading the transcript' },
     {
       kind: 'p',
-      text: 'Assistant text is marked with `◆`, your own messages with `>`, tool calls with `●` and skill injections with `⚡`. Reasoning is a collapsible block; a batch of tool calls folds into one `■ N tools` root that expands to the individual calls.',
+      text: 'Assistant text is marked with `◆`, your own messages with `>`, tool calls with `●` and skill injections with `⚡`. Reasoning is hidden until it finishes, then shown as `✻ Thought for X` — click the line (or press `Space` on it) to expand. A batch of tool calls folds into one `■ N tools` root that expands to the individual calls.',
     },
     {
       kind: 'code',

@@ -27,6 +27,7 @@ export interface SettingsContextValue {
 		contextWindowUsed: number;
 		reasoningEffort: ReasoningEffort;
 		reasoningEfforts: ReasoningEffort[];
+		turnOutputTokens: number;
 		setModelState: (state: Partial<SettingsContextValue['model']>) => void;
 	};
 }
@@ -45,6 +46,7 @@ export function SettingsProvider({children}: {children: React.ReactNode}) {
 		contextWindowUsed: 0,
 		reasoningEffort: ReasoningEffort.none,
 		reasoningEfforts: Object.values(ReasoningEffort),
+		turnOutputTokens: 0,
 	});
 	const value: SettingsContextValue = {
 		responding: {responding, setResponding},

@@ -24,6 +24,10 @@ export interface RespondingStatusProps {
 	pendingView: ViewId;
 	/** True while the arrows and Enter belong to the view selector. */
 	selectorActive: boolean;
+	/** Turn start time (epoch ms) for the bracket timer. */
+	turnStartTime?: number;
+	/** Current output token count for the bracket. */
+	turnOutputTokens?: number;
 }
 
 /**
@@ -43,6 +47,8 @@ export function RespondingStatus({
 	viewOptions,
 	pendingView,
 	selectorActive,
+	turnStartTime,
+	turnOutputTokens,
 }: RespondingStatusProps) {
 	const showView = hasMultipleViews(viewOptions);
 
@@ -52,6 +58,8 @@ export function RespondingStatus({
 				responding={responding}
 				statusLabel={statusLabel}
 				activityKey={activityKey}
+				turnStartTime={turnStartTime}
+				turnOutputTokens={turnOutputTokens}
 			/>
 			{responding && showView && <Text> </Text>}
 			{showView && (

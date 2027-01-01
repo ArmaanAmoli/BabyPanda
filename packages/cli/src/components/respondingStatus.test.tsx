@@ -86,10 +86,11 @@ describe('responding status — composition', () => {
 		const verb = findVerb(row)!;
 		const verbEnd = row.indexOf(verb) + verb.length;
 		const viewStart = row.indexOf('view:');
-		// The view follows the verb directly (a couple of spaces), it is not
-		// pushed out to the right edge of the wide terminal.
+		// The view follows the verb and the bracket directly (a couple of spaces),
+		// it is not pushed out to the right edge of the wide terminal.
 		expect(viewStart).toBeGreaterThan(verbEnd);
-		expect(viewStart - verbEnd).toBeLessThanOrEqual(4);
+		// The bracket (e.g. "(8s · ↓ 1.2k tokens)") adds ~20 chars between verb and view.
+		expect(viewStart - verbEnd).toBeLessThanOrEqual(25);
 	});
 
 	test('the view shows on its own while the run is idle', async () => {

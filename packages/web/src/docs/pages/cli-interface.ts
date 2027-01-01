@@ -14,7 +14,7 @@ const page: DocPage = {
     { kind: 'heading', level: 2, text: 'Streaming output' },
     {
       kind: 'p',
-      text: 'The server forwards every chunk the provider produces over the WebSocket, and the terminal renders it as it lands. Answer text and reasoning text are separate streams: reasoning is drawn as a collapsible block that keeps its place in the transcript, so a long thought never pushes the answer off screen.',
+      text: 'The server forwards every chunk the provider produces over the WebSocket, and the terminal renders it as it lands. Answer text and reasoning text are separate streams, and the terminal keeps them apart.',
     },
     {
       kind: 'p',
@@ -23,7 +23,7 @@ const page: DocPage = {
     { kind: 'heading', level: 2, text: 'Reasoning display' },
     {
       kind: 'p',
-      text: 'A reasoning block is marked with `∴` once it is finished and with a spinner while it is still streaming. `Space` on a focused block expands or collapses it. Reasoning is never mixed into the answer text, and it is not persisted as part of the assistant message the provider sees on the next turn.',
+      text: 'Reasoning is hidden by default. While the model is thinking, a single dim line appears once it finishes: `✻ Thought for X` (minimum one second). `Space` on a focused block, or click the line, expands it to the full reasoning — the header stays as the toggle. While reasoning is streaming, the responding row shows a dim `(time · tokens)` bracket next to the verb; click inside the bracket to stream the reasoning live in the transcript (the bracket stays underlined), and click again to hide it. Reasoning is never mixed into the answer text; it rides inside the assistant row as `reasoning_content` (a duration is kept alongside it for the `Thought for X` line), so a resumed session shows the same blocks.',
     },
     { kind: 'heading', level: 2, text: 'Tool calls' },
     {

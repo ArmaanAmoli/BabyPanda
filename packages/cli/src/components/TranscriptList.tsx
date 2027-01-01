@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Box, Text} from 'ink';
 import {VirtualizedList} from './VirtualizedList';
 import {useTerminal} from '../hooks/useTerminal';
@@ -36,6 +36,8 @@ type ChatItem =
 			messageIndices: number[];
 			key: string;
 			lines: MessageLine[];
+			durationMs: number;
+			reasoningDone: boolean;
 	  }
 	| {
 			kind: 'content';
@@ -126,6 +128,8 @@ export function TranscriptList({
 			indices.flatMap(index => viewPortMessages[index]?.lines ?? []);
 		const roleOf = (index: number): Role | ContentType =>
 			viewPortMessages[index]?.role ?? ContentType.content;
+		const messageOf = (index: number): ChatMessage | undefined =>
+			messages[index];
 
 		return [
 			...(banner ? [{kind: 'banner' as const, rows: banner}] : []),
@@ -147,13 +151,24 @@ export function TranscriptList({
 							lines: linesOf([box.index]),
 							user: false,
 						};
-					case 'reasoning':
+					case 'reasoning': {
+						// Sum durationMs and check if all entries are done
+						let totalDurationMs = 0;
+						let allDone = true;
+						for (const idx of box.indices) {
+							const msg = messageOf(idx);
+							if (msg?.durationMs) totalDurationMs += msg.durationMs;
+							if (msg?.reasoningDone !== true) allDone = false;
+						}
 						return {
 							kind: 'reasoning' as const,
 							messageIndices: box.indices,
 							key: `reasoning-${keyPrefix}${box.indices[0] ?? 0}`,
 							lines: linesOf(box.indices),
+							durationMs: totalDurationMs,
+							reasoningDone: allDone,
 						};
+					}
 					case 'content':
 						return {
 							kind: 'content' as const,
@@ -173,6 +188,25 @@ export function TranscriptList({
 		];
 	}, [viewPortMessages, messages, banner, keyPrefix]);
 
+	// The latest reasoning block spins until the whole run finishes: any box
+	// can receive data at any time, so the run — not the block — is the
+	// streaming unit. Past iterations keep their settled marker.
+	const streamingReasoningKey = useMemo(() => {
+		if (!responding) return null;
+		for (let index = items.length - 1; index >= 0; index--) {
+			const item = items[index]!;
+			if (item.kind === 'reasoning') return item.key;
+		}
+		return null;
+	}, [items, responding]);
+
+	// Turn-level live reasoning visibility: toggled by clicking the bracket.
+	// Resets to false when the turn ends (responding goes false).
+	const [liveReasoningVisible, setLiveReasoningVisible] = useState(false);
+	useEffect(() => {
+		if (!responding) setLiveReasoningVisible(false);
+	}, [responding]);
+
 	// Height cache: keyed by the items, the expand state and the terminal
 	// size, so it is invalidated exactly when content, expanded/collapsed
 	// state, or width changes. Every item adds one blank separator row.
@@ -181,11 +215,15 @@ export function TranscriptList({
 			items.map(item => {
 				if (item.kind === 'banner') return item.rows.length + 1;
 				if (item.kind === 'reasoning') {
-					return (
-						(isReasoningExpanded(item.key)
-							? Math.max(1, item.lines.length)
-							: 1) + 1
-					);
+					// Streaming & hidden = 0 rows (no separator)
+					const isStreaming = streamingReasoningKey === item.key;
+					if (isStreaming && !liveReasoningVisible) return 0;
+					// Done: header (1) + content lines if expanded
+					if (item.reasoningDone) {
+						return (isReasoningExpanded(item.key) ? Math.max(1, item.lines.length) + 1 : 1) + 1;
+					}
+					// Streaming & live: content lines (no header yet)
+					return Math.max(1, item.lines.length) + 1;
 				}
 				if (item.kind === 'tool') {
 					// an undecodable batch still costs its separator row
@@ -210,6 +248,8 @@ export function TranscriptList({
 			isDiffExpanded,
 			isCommandExpanded,
 			isReasoningExpanded,
+			streamingReasoningKey,
+			liveReasoningVisible,
 			height,
 			chatWidth,
 		],
@@ -219,18 +259,6 @@ export function TranscriptList({
 		(_item: ChatItem, index: number) => itemHeights[index] ?? 1,
 		[itemHeights],
 	);
-
-	// The latest reasoning block spins until the whole run finishes: any box
-	// can receive data at any time, so the run — not the block — is the
-	// streaming unit. Past iterations keep their settled marker.
-	const streamingReasoningKey = useMemo(() => {
-		if (!responding) return null;
-		for (let index = items.length - 1; index >= 0; index--) {
-			const item = items[index]!;
-			if (item.kind === 'reasoning') return item.key;
-		}
-		return null;
-	}, [items, responding]);
 
 	// the latest tool-call batch auto-expands while the agent is responding
 	const activeToolBatch = useMemo(() => {
@@ -291,17 +319,27 @@ export function TranscriptList({
 					}
 
 					if (item.kind === 'reasoning') {
+						const isStreaming = streamingReasoningKey === item.key;
+						// Streaming & hidden: render nothing (height is 0, but VirtualizedList
+						// still calls renderItem; return null to render zero rows)
+						if (isStreaming && !liveReasoningVisible) {
+							return <></>;
+						}
 						return (
 							<>
 								<ReasoningMessage
 									lines={item.lines}
-									streaming={streamingReasoningKey === item.key}
+									streaming={isStreaming}
 									expanded={isReasoningExpanded(item.key)}
 									onToggle={() => toggleReasoning(item.key)}
 									startRow={startRow}
 									clipTop={clipTop}
 									visibleRows={visibleRows}
 									width={chatWidth}
+									durationMs={item.durationMs}
+									reasoningDone={item.reasoningDone}
+									liveReasoningVisible={isStreaming && liveReasoningVisible}
+									onToggleLiveReasoning={() => setLiveReasoningVisible(v => !v)}
 								/>
 								<Box height={1} flexShrink={0} />
 							</>
@@ -355,7 +393,7 @@ export function TranscriptList({
 
 /**
  * A plain text message: glyph on the first row, wrapped continuation lines
- * indenting to align under the text. User messages get a subtle, thin dashed
+ * indenting to align under the text. User messages get a subtle, thin solid
  * rule above and below instead of a background band.
  */
 function GlyphBlock({
@@ -371,7 +409,7 @@ function GlyphBlock({
 }) {
 	const rule = (
 		<Box width="100%" height={1} flexShrink={0}>
-			<Text dimColor>{'┈'.repeat(Math.max(1, width - 1))}</Text>
+			<Text dimColor>{'─'.repeat(Math.max(1, width - 1))}</Text>
 		</Box>
 	);
 	// the dedicated error stream renders red, as its own message
