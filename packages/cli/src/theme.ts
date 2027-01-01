@@ -18,6 +18,20 @@ export const STATUS_FAILED = '#d65851';
 /** Error stream text: a permanent failure rendered as its own message. */
 export const ERROR_TEXT = '#d65851';
 
+
+/**
+ * Polished chrome for the responding verb: a silver mirror gradient spread
+ * across the word, from a dim edge through a bright highlight and back. The
+ * stops are sampled evenly by character index, blending between neighbours.
+ */
+export const CHROME_STOPS = ['#7d8590', '#c9d1d9', '#eef2f6', '#8b949e', '#b8c2cc'];
+
+/** Cool ice blue that tints the glint's rim between the mirror and the peak. */
+export const GLINT_ICE = '#cfe8ff';
+
+/** White-hot centre of the glint at its exact peak. */
+export const GLINT_WHITE = '#ffffff';
+
 /** Primary text: tool verbs, prompt cursor, skill glyph, menu titles. */
 export const TEXT_WHITE = '#ffffff';
 

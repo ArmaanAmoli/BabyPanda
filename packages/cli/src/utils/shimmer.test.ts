@@ -1,16 +1,21 @@
 import {describe, expect, test} from 'bun:test';
+import {CHROME_STOPS, GLINT_ICE, GLINT_WHITE} from '../theme';
 import {
-	SHIMMER_FALLOFF,
-	SHIMMER_PAUSE,
-	SHIMMER_PEAK,
+	SHIMMER_ECHO_TAIL,
+	SHIMMER_LEAD,
+	SHIMMER_REST,
 	hexToRgb,
 	mixHex,
 	rgbToHex,
+	shimmerBaseColor,
 	shimmerCharColor,
 	shimmerCycleLength,
-	shimmerIntensity,
+	shimmerIsPeak,
 	shimmerPosition,
 } from './shimmer';
+
+const WIDE_WORD = 'Photosynthesizing';
+const WORD_LENGTH = WIDE_WORD.length;
 
 describe('hexToRgb / rgbToHex', () => {
 	test('parses a six-digit hex into channels', () => {
@@ -45,29 +50,38 @@ describe('mixHex', () => {
 	});
 });
 
-describe('shimmerIntensity', () => {
-	test('peaks at the highlight position', () => {
-		expect(shimmerIntensity(4, 4)).toBe(1);
+describe('shimmerBaseColor', () => {
+	test('the gradient ends with the first and last stops', () => {
+		expect(shimmerBaseColor(0, WORD_LENGTH)).toBe(CHROME_STOPS[0]);
+		expect(shimmerBaseColor(WORD_LENGTH - 1, WORD_LENGTH)).toBe(
+			CHROME_STOPS[CHROME_STOPS.length - 1]!,
+		);
 	});
 
-	test('falls to zero at the falloff distance', () => {
-		expect(shimmerIntensity(4 + SHIMMER_FALLOFF, 4)).toBe(0);
-		expect(shimmerIntensity(4 - SHIMMER_FALLOFF, 4)).toBe(0);
+	test('a five-character word lands exactly on the five stops', () => {
+		for (let index = 0; index < CHROME_STOPS.length; index++) {
+			expect(shimmerBaseColor(index, CHROME_STOPS.length)).toBe(CHROME_STOPS[index]);
+		}
 	});
 
-	test('never goes negative beyond the falloff', () => {
-		expect(shimmerIntensity(20, 0)).toBe(0);
-		expect(shimmerIntensity(0, 20)).toBe(0);
+	test('intermediate characters blend between their neighbouring stops', () => {
+		// 9 characters spread 4 stop steps: index 1 sits halfway between stops 0 and 1
+		expect(shimmerBaseColor(1, 9)).toBe(mixHex(CHROME_STOPS[0]!, CHROME_STOPS[1]!, 0.5));
+		expect(shimmerBaseColor(3, 9)).toBe(mixHex(CHROME_STOPS[1]!, CHROME_STOPS[2]!, 0.5));
+	});
+
+	test('a word of one character does not divide by zero', () => {
+		expect(shimmerBaseColor(0, 1)).toBe(CHROME_STOPS[Math.floor((CHROME_STOPS.length - 1) / 2)]!);
 	});
 });
 
 describe('shimmerPosition', () => {
-	test('starts the highlight off the left edge of the word', () => {
-		expect(shimmerPosition(0, 10)).toBe(-SHIMMER_FALLOFF);
+	test('starts the glint off the left edge of the word', () => {
+		expect(shimmerPosition(0, 10)).toBe(-SHIMMER_LEAD);
 	});
 
-	test('reaches the first character after the falloff frames', () => {
-		expect(shimmerPosition(SHIMMER_FALLOFF, 10)).toBe(0);
+	test('reaches the first character after the lead frames', () => {
+		expect(shimmerPosition(SHIMMER_LEAD, 10)).toBe(0);
 	});
 
 	test('repeats after a full cycle', () => {
@@ -75,30 +89,58 @@ describe('shimmerPosition', () => {
 		expect(shimmerPosition(cycle, 10)).toBe(shimmerPosition(0, 10));
 	});
 
-	test('the cycle covers the word, both falloffs and the pause', () => {
-		expect(shimmerCycleLength(7)).toBe(7 + 2 * SHIMMER_FALLOFF + SHIMMER_PAUSE);
+	test('the cycle covers the word, the lead, the echo tail and the rest', () => {
+		expect(shimmerCycleLength(7)).toBe(7 + SHIMMER_LEAD + SHIMMER_ECHO_TAIL + SHIMMER_REST);
 	});
 });
 
 describe('shimmerCharColor', () => {
-	test('leaves a far character in the base colour', () => {
-		expect(shimmerCharColor('#51cf66', 10, 0)).toBe('#51cf66');
+	test('leaves a far character in the mirror base', () => {
+		expect(shimmerCharColor(0, 10, 10)).toBe(shimmerBaseColor(0, 10));
 	});
 
-	test('brightens the peak character toward white', () => {
-		const peak = shimmerCharColor('#000000', 0, 0);
-		// 0 blended SHIMMER_PEAK of the way to white.
-		expect(peak).toBe(mixHex('#000000', '#ffffff', SHIMMER_PEAK));
-		expect(peak).not.toBe('#000000');
+	test('the peak character is white-hot', () => {
+		expect(shimmerCharColor(3, 10, 3)).toBe(GLINT_WHITE);
+		expect(shimmerIsPeak(3, 3)).toBe(true);
+		expect(shimmerIsPeak(3, 2)).toBe(false);
+		expect(shimmerIsPeak(3, 4)).toBe(false);
 	});
 
-	test('the peak is brighter than a character one falloff away', () => {
-		const base = '#fd7e14';
-		const peak = shimmerCharColor(base, 3, 3);
-		const edge = shimmerCharColor(base, 3 + SHIMMER_FALLOFF, 3);
-		expect(
-			hexToRgb(peak).every((channel, i) => channel >= hexToRgb(base)[i]!),
-		).toBe(true);
-		expect(edge).toBe(base);
+	test('the echo sits four characters behind the peak, iced but not white', () => {
+		const base = shimmerBaseColor(1, 10);
+		expect(shimmerCharColor(1, 10, 5)).toBe(mixHex(base, GLINT_ICE, 0.4));
+	});
+
+	test('the main facet whitens a character one away from the peak', () => {
+		const base = shimmerBaseColor(2, 10);
+		const neighbour = shimmerCharColor(2, 10, 3);
+		expect(neighbour).not.toBe(base);
+		expect(neighbour).not.toBe(GLINT_WHITE);
+	});
+
+	test('the echo is gone before the cycle restarts', () => {
+		const cycle = shimmerCycleLength(WORD_LENGTH);
+		const lastFrame = cycle - 1;
+		for (let index = 0; index < WORD_LENGTH; index++) {
+			expect(shimmerCharColor(index, WORD_LENGTH, shimmerPosition(lastFrame, WORD_LENGTH))).toBe(
+				shimmerBaseColor(index, WORD_LENGTH),
+			);
+		}
+		// Well before the restart: the sweep and its echo have both left the word
+		for (let index = 0; index < WORD_LENGTH; index++) {
+			expect(
+				shimmerCharColor(
+					index,
+					WORD_LENGTH,
+					shimmerPosition(WORD_LENGTH + SHIMMER_ECHO_TAIL + 1, WORD_LENGTH),
+				),
+			).toBe(shimmerBaseColor(index, WORD_LENGTH));
+		}
+	});
+
+	test('a one-character word can still glint to white and rest', () => {
+		expect(shimmerCharColor(0, 1, 0)).toBe(GLINT_WHITE);
+		expect(shimmerCharColor(0, 1, -2)).toBe(shimmerBaseColor(0, 1));
+		expect(shimmerCycleLength(1)).toBe(1 + SHIMMER_LEAD + SHIMMER_ECHO_TAIL + SHIMMER_REST);
 	});
 });

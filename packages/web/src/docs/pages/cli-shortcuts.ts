@@ -183,7 +183,7 @@ const page: DocPage = {
     { kind: 'heading', level: 2, text: 'Responding status' },
     {
       kind: 'p',
-      text: 'The live activity indicator sits just above the prompt box. While the agent is live it runs one verb from the seasonal list — `Basking`, `Crunching`, `Wading` and so on — drawn in the base colour of the season the verb belongs to (spring, summer, autumn, winter or rainy), with a gloss that sweeps across the characters.',
+      text: 'The live activity indicator sits just above the prompt box. While the agent is live it runs one verb from the verb list — `Basking`, `Crunching`, `Wading` and so on — drawn in a polished-silver mirror gradient, with a sharp, diamond-like glint (a white-hot peak, an ice-blue rim and a faint second facet trailing behind) sweeping across the characters.',
     },
     {
       kind: 'p',
@@ -191,7 +191,7 @@ const page: DocPage = {
     },
     {
       kind: 'p',
-      text: 'Compaction has its own verb, `Compacting`, drawn the same way but in a randomly rolled season colour — it borrows a season rather than belonging to one, and re-rolls the colour each time a compaction begins. A pending permission is the one state that stays a plain label, `Awaiting permission`. Compaction wins over a pending permission, because it is the rarer and more specific state.',
+      text: 'Compaction has its own verb, `Compacting`, drawn the same way — the chrome glint is what “the model is working” looks like, so both states share it. A pending permission is the one state that stays a plain label, `Awaiting permission`. Compaction wins over a pending permission, because it is the rarer and more specific state.',
     },
     {
       kind: 'p',
