@@ -1,14 +1,10 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Text, Box} from 'ink';
-import {
-	RESPONDING_VERBS,
-	getVerbColor,
-	randomSeasonColor,
-} from '../utils/respondingVerbs';
-import {shimmerCharColor, shimmerPosition} from '../utils/shimmer';
+import {RESPONDING_VERBS} from '../utils/respondingVerbs';
+import {shimmerCharColor, shimmerIsPeak, shimmerPosition} from '../utils/shimmer';
 import {formatBracket} from '../utils/reasoningFormat';
 
-/** Milliseconds between two frames of the gloss animation. */
+/** Milliseconds between two frames of the glint animation. */
 const ANIMATION_FRAME_MS = 70;
 
 /** The trailing ellipsis that marks a verb as still in progress. */
@@ -29,7 +25,7 @@ function pickVerb(exclude?: string): string {
 
 /**
  * An ever-increasing frame counter while `active`, reset to 0 otherwise. The
- * verb's gloss reads its sweep position from it, so the animation only runs
+ * verb's glint reads its sweep position from it, so the animation only runs
  * while the agent is live.
  */
 function useAnimationTick(active: boolean, intervalMs: number): number {
@@ -81,25 +77,6 @@ function useRespondingVerb(active: boolean, activityKey: string): string {
 	return verb;
 }
 
-/**
- * The colour the `Compacting` verb is drawn in.
- *
- * Compaction is not one of the seasonal verbs, so it has no season of its own;
- * it borrows one. A fresh season is rolled each time a compaction begins, so
- * the word never settles on the same hue twice, and it holds that hue for the
- * whole compaction.
- */
-function useRandomSeasonColor(active: boolean): string {
-	const [color, setColor] = useState(() => randomSeasonColor());
-
-	useEffect(() => {
-		if (!active) return;
-		setColor(randomSeasonColor());
-	}, [active]);
-
-	return color;
-}
-
 export interface RespondingActivityProps {
 	/** A response is streaming, so the activity is shown at all. */
 	responding: boolean;
@@ -117,14 +94,16 @@ export interface RespondingActivityProps {
 }
 
 /**
- * What the run is doing, drawn with the seasonal gloss: while the model simply
- * responds, a verb from the seasonal list in its season's colour; while a
- * compaction owns the run, `Compacting` in a randomly rolled season colour;
- * while a permission prompt owns the run, that state in plain dim text. Renders
- * nothing while idle.
+ * What the run is doing, drawn with a chrome glint: while the model simply
+ * responds, a verb from the list in a polished-silver mirror gradient under a
+ * sweeping diamond glint; while a compaction owns the run, `Compacting` drawn
+ * the same way; while a permission prompt owns the run, that state in plain
+ * dim text. Renders nothing while idle.
  *
- * The bracket (time · tokens) is shown in Responding, Compacting, and
- * Awaiting permission states. Only the verb shimmers; the bracket is dim.
+ * Compaction and responding share the same look on purpose: the glint means
+ * "the model is working", not "we picked a hue". The bracket (time · tokens)
+ * is shown in Responding, Compacting, and Awaiting permission states. Only
+ * the verb glints; the bracket is dim.
  */
 export function RespondingActivity({
 	responding,
@@ -137,24 +116,23 @@ export function RespondingActivity({
 	const isCompacting = responding && statusLabel === 'Compacting';
 
 	const verb = useRespondingVerb(responding, activityKey);
-	const compactionColor = useRandomSeasonColor(isCompacting);
 	const tick = useAnimationTick(responding, ANIMATION_FRAME_MS);
 
 	if (!responding) return null;
 
-	// What to draw with the gloss, or null to fall back to a plain label.
-	const shimmer = isResponding
-		? {word: `${verb}${VERB_ELLIPSIS}`, color: getVerbColor(verb)}
+	// What to glint, or null to fall back to a plain label.
+	const glint = isResponding
+		? `${verb}${VERB_ELLIPSIS}`
 		: isCompacting
-			? {word: `Compacting${VERB_ELLIPSIS}`, color: compactionColor}
+			? `Compacting${VERB_ELLIPSIS}`
 			: null;
 
 	const now = Date.now();
 	const durationMs = turnStartTime ? now - turnStartTime : 0;
 	const bracket = formatBracket(durationMs, turnOutputTokens);
 
-	if (shimmer) {
-		const characters = Array.from(shimmer.word);
+	if (glint) {
+		const characters = Array.from(glint);
 		const position = shimmerPosition(tick, characters.length);
 		return (
 			<Box flexDirection="row" height={1} flexShrink={0}>
@@ -162,7 +140,8 @@ export function RespondingActivity({
 					{characters.map((character, index) => (
 						<Text
 							key={index}
-							color={shimmerCharColor(shimmer.color, index, position)}
+							bold={shimmerIsPeak(index, position)}
+							color={shimmerCharColor(index, characters.length, position)}
 						>
 							{character}
 						</Text>

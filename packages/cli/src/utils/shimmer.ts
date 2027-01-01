@@ -1,27 +1,38 @@
 /**
- * The gloss ("shimmer") that sweeps across the responding verb.
+ * The chrome glint that sweeps across the responding verb.
  *
- * The effect is a bright highlight that travels across the characters of the
- * word one frame at a time: each character is drawn in the verb's base colour
- * blended toward white by how close it is to the highlight's current position.
- * The highlight enters from the left, crosses the word, rests for a few frames
- * and starts again — the same character-by-character colour sweep Claude Code
- * runs over its spinner verbs.
+ * The effect is a polished silver mirror (a fixed gradient spread evenly
+ * across the word) under a sharp, diamond-like glint that travels one
+ * character per frame: a white-hot peak, an ice-blue rim around it, and a
+ * faint second facet trailing behind it. The mirror does not move — only the
+ * glint does. After the glint leaves the word there is a short rest, so each
+ * pass reads as a reflection catching the light.
  *
  * Everything here is pure so the animation can be reasoned about (and tested)
  * without a terminal: given a frame number and a word length, `shimmerPosition`
- * says where the highlight is, and `shimmerCharColor` says what colour a single
- * character gets.
+ * says where the glint's peak is, and `shimmerCharColor` says what colour a
+ * single character gets. `shimmerBaseColor` is the unlit mirror.
  */
 
-/** Characters of fade on each side of the highlight's peak. */
-export const SHIMMER_FALLOFF = 3;
+import {CHROME_STOPS, GLINT_ICE, GLINT_WHITE} from '../theme';
 
-/** Frames the highlight rests off-word between two sweeps. */
-export const SHIMMER_PAUSE = 4;
+/** Frames the glint rests off-word before the first character is lit. */
+export const SHIMMER_LEAD = 2;
 
-/** How far the peak character is blended toward white (0..1). */
-export const SHIMMER_PEAK = 0.85;
+/** Frames the glint takes to leave the word (the echo trails the peak). */
+export const SHIMMER_ECHO_TAIL = 6;
+
+/** Frames of stillness between two glints, so each pass reads as a reflection. */
+export const SHIMMER_REST = 12;
+
+/** Distance behind the peak where the echo (second facet) is centred. */
+export const SHIMMER_ECHO_OFFSET = 4;
+
+/** How lit the echo facet is at its own centre (0..1). */
+export const SHIMMER_ECHO_STRENGTH = 0.4;
+
+/** Half-width of the echo facet, in characters. */
+export const SHIMMER_ECHO_RADIUS = 1.5;
 
 /** Parse a `#rrggbb` colour into its channels. */
 export function hexToRgb(hex: string): [number, number, number] {
@@ -57,54 +68,72 @@ export function mixHex(
 }
 
 /**
- * How lit a character is, from 0 (base colour) to 1 (peak of the highlight).
- * Falls off linearly with the character's distance from the highlight.
+ * The mirror base at `index` of a word of `wordLength`: `CHROME_STOPS` spread
+ * evenly across the word by `index / (length - 1)`, blending linearly between
+ * neighbouring stops. The base does not move with the glint. A word of one
+ * character gets the middle stop.
  */
-export function shimmerIntensity(
-	index: number,
-	position: number,
-	falloff: number = SHIMMER_FALLOFF,
-): number {
-	return Math.max(0, 1 - Math.abs(index - position) / falloff);
+export function shimmerBaseColor(index: number, wordLength: number): string {
+	if (wordLength <= 1) {
+		return CHROME_STOPS[Math.floor((CHROME_STOPS.length - 1) / 2)]!;
+	}
+	const span = (index / (wordLength - 1)) * (CHROME_STOPS.length - 1);
+	const left = Math.floor(span);
+	const right = Math.min(CHROME_STOPS.length - 1, left + 1);
+	return mixHex(CHROME_STOPS[left]!, CHROME_STOPS[right]!, span - left);
 }
 
-/** Frames in one full sweep-and-rest cycle for a word of `wordLength`. */
-export function shimmerCycleLength(
-	wordLength: number,
-	falloff: number = SHIMMER_FALLOFF,
-	pause: number = SHIMMER_PAUSE,
-): number {
-	return wordLength + 2 * falloff + pause;
+/** Main facet of the glint: sharp, centered on `position`, radius two. */
+function mainFacet(index: number, position: number): number {
+	return Math.max(0, 1 - Math.abs(index - position) / 2);
+}
+
+/** Echo facet: faint, trailing `SHIMMER_ECHO_OFFSET` characters behind the peak. */
+function echoFacet(index: number, position: number): number {
+	return SHIMMER_ECHO_STRENGTH * Math.max(
+		0,
+		1 - Math.abs(index - position + SHIMMER_ECHO_OFFSET) / SHIMMER_ECHO_RADIUS,
+	);
 }
 
 /**
- * Where the highlight's peak sits for a given frame, in character indices.
- * It starts `falloff` characters left of the word so the sweep enters from
- * off-word, crosses to `falloff` past the last character, then rests.
+ * Whether `index` sits exactly on the glint's peak for this frame. The peak
+ * character is white-hot and drawn bold; `position` is integer-valued, so
+ * `mainFacet === 1` can only happen at `index === position`.
  */
-export function shimmerPosition(
-	frame: number,
-	wordLength: number,
-	falloff: number = SHIMMER_FALLOFF,
-	pause: number = SHIMMER_PAUSE,
-): number {
-	const cycle = shimmerCycleLength(wordLength, falloff, pause);
-	return (frame % cycle) - falloff;
+export function shimmerIsPeak(index: number, position: number): boolean {
+	return index === position;
 }
 
 /**
- * The colour of the character at `index` for a base colour and a highlight
- * position: the base blended toward white by the character's shimmer intensity.
+ * The colour of the character at `index` for a word of `wordLength` glinted at
+ * `position`: the mirror base, iced by the trailing echo, then whitened by
+ * the main facet.
  */
 export function shimmerCharColor(
-	base: string,
 	index: number,
+	wordLength: number,
 	position: number,
-	falloff: number = SHIMMER_FALLOFF,
 ): string {
-	return mixHex(
-		base,
-		'#ffffff',
-		shimmerIntensity(index, position, falloff) * SHIMMER_PEAK,
-	);
+	const base = shimmerBaseColor(index, wordLength);
+	const main = mainFacet(index, position);
+	const echo = echoFacet(index, position);
+	const iced = mixHex(base, GLINT_ICE, echo);
+	return mixHex(iced, mixHex(GLINT_ICE, GLINT_WHITE, main), main);
+}
+
+/** Frames in one full glint-and-rest cycle for a word of `wordLength`. */
+export function shimmerCycleLength(wordLength: number): number {
+	return wordLength + SHIMMER_LEAD + SHIMMER_ECHO_TAIL + SHIMMER_REST;
+}
+
+/**
+ * Where the glint's peak sits for a given frame, in character indices. It
+ * starts `SHIMMER_LEAD` characters left of the word so the sweep enters from
+ * off-word, and is `SHIMMER_ECHO_TAIL + SHIMMER_REST` frames past the end
+ * before the next sweep begins.
+ */
+export function shimmerPosition(frame: number, wordLength: number): number {
+	const cycle = shimmerCycleLength(wordLength);
+	return (frame % cycle) - SHIMMER_LEAD;
 }
