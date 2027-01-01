@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { BlobStore, getProjectName, logError } from '@baby-panda/utils';
+import { getProjectName, logError, dataUrlToBlob, store } from '@baby-panda/utils';
 import { LogType } from '@baby-panda/types';
 
 /**
@@ -65,7 +65,7 @@ export async function migrateImageDataUrlsToBlobs(client: Database): Promise<voi
 
         let blob: Buffer;
         try {
-          blob = BlobStore.dataUrlToBlob(image);
+          blob = dataUrlToBlob(image);
         } catch (error) {
           void logError(
             LogType.db,
@@ -79,7 +79,7 @@ export async function migrateImageDataUrlsToBlobs(client: Database): Promise<voi
 
         let hash: string;
         try {
-          hash = await BlobStore.store(blob);
+          hash = await store(blob);
         } catch (error) {
           void logError(
             LogType.db,

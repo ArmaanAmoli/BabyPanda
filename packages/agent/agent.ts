@@ -56,7 +56,8 @@ import {
   readSkillBody,
   applySkillArguments,
   wrapSkillContent,
-  BlobStore,
+  store,
+  dataUrlToBlob,
 } from '@baby-panda/utils';
 import type { SkillEventPayload } from '@baby-panda/types';
 import { AgentToolCallSchema, type AgentToolCall } from './config/tools';
@@ -760,8 +761,8 @@ export class BabyPandaAgent extends EventEmitter {
     if (Array.isArray(message.content)) {
       for (const part of message.content) {
         if (part.type === 'image' && typeof part.image === 'string') {
-          const blob = BlobStore.dataUrlToBlob(part.image);
-          const hash = await BlobStore.store(blob);
+          const blob = dataUrlToBlob(part.image);
+          const hash = await store(blob);
           storedContent.push({ type: 'image', hash });
           liveContent.push({ type: 'image', image: part.image, hash });
         } else {
@@ -1262,8 +1263,8 @@ export class BabyPandaAgent extends EventEmitter {
       const liveContent: MultiModalContent = [];
       for (const part of msg.content) {
         if (part.type === 'image' && typeof part.image === 'string') {
-          const blob = BlobStore.dataUrlToBlob(part.image);
-          const hash = await BlobStore.store(blob);
+          const blob = dataUrlToBlob(part.image);
+          const hash = await store(blob);
           storedContent.push({ type: 'image', hash });
           liveContent.push({ type: 'image', image: part.image, hash });
         } else {

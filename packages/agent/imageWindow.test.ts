@@ -7,7 +7,7 @@ import {
   type UserMessage,
   type ImageContentPart,
 } from '@baby-panda/types';
-import { BlobStore } from '@baby-panda/utils';
+import { dataUrlToBlob, store } from '@baby-panda/utils';
 import { ProvidersEnum } from './config/models';
 import { ImageWindow } from './imageWindow';
 
@@ -258,7 +258,7 @@ describe('image window', () => {
     for (const [i, image] of images.entries()) {
       const hash = blobHash(image);
       // The blob must exist in the store so verify() can materialize active images.
-      await BlobStore.store(BlobStore.dataUrlToBlob(image));
+      await store(dataUrlToBlob(image));
       const message: UserMessage = { role: Role.user, content: [{ type: 'image', image, hash }] };
       carrierMessages.push(message);
       messages.push(message);

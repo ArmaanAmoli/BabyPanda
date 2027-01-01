@@ -1,6 +1,6 @@
 import { Role } from '@baby-panda/types';
 import type { DBMessage, MessagesArray, SkillHistoryEntry } from '@baby-panda/types';
-import { BlobStore } from './imageStore';
+import { blobToDataUrl } from './imageStore';
 
 /**
  * Converts DB rows to the history shape the CLI renders. The outer row role is
@@ -31,7 +31,7 @@ export async function dbToAgentMessages(
       for (const part of parsed.content) {
         if (part && typeof part === 'object' && part.type === 'image' && part.hash && !part.image) {
           try {
-            part.image = await BlobStore.blobToDataUrl(part.hash);
+            part.image = await blobToDataUrl(part.hash);
             // The CLI contract is `{type:'image', image}` only; the blob hash is
             // an internal storage reference and must not cross this boundary.
             delete part.hash;

@@ -107,7 +107,8 @@ export function toApiMessages(messages: MessagesArray): MessagesArray {
         // provider has no concept of it, so strip it here rather than let any
         // future refactor leak it onto the wire. The cast is safe: what
         // remains is exactly the provider-facing user message shape.
-        const { isInjected: _isInjected, ...apiMessage } = UserMessageSchema.parse(message);
+        const { isInjected, ...apiMessage } = UserMessageSchema.parse(message);
+        void isInjected;
         return apiMessage as MessagesArray[number];
       }
       case Role.system:
