@@ -25,7 +25,6 @@ import {
 	WebApiKeyBox,
 } from './components/commandMenu';
 import {ChatBox} from './components/ChatBox';
-import {SubAgentView} from './components/SubAgentView';
 import {StatusBar} from './components/statusBar';
 import {BypassBadge} from './components/bypassBadge';
 import {
@@ -77,13 +76,6 @@ import {useToolCalls} from './hooks/useToolCalls';
 import {getMessageGroups} from './utils/messageGroups';
 import {buildTranscriptBoxes} from './utils/responseSlots';
 import {getSlashMenuHeight, type SlashMenuEntry} from './utils/slashMenuLayout';
-import {useSubAgents} from './context/SubAgents';
-import {
-	buildViewOptions,
-	hasMultipleViews,
-	isViewSelectorActive,
-	MAIN_VIEW,
-} from './utils/viewSelector';
 import {nextBypassPermissions} from './utils/bypass';
 
 const SLASH_COMMANDS: {name: string; description: string}[] = [
@@ -120,30 +112,8 @@ export default function App() {
 	// kept locally, so a rename is reflected without another round trip.
 	const [sessionName, setSessionName] = useState('');
 	const {messageHistory, setMessageHistory, lastRole} = useMessageHistory();
-	const {
-		subagents,
-		activeView,
-		pendingView,
-		cyclePendingView,
-		applyPendingView,
-	} = useSubAgents();
-	const viewOptions = React.useMemo(
-		() => buildViewOptions(subagents),
-		[subagents],
-	);
-	const activeSubAgent =
-		activeView === MAIN_VIEW
-			? undefined
-			: subagents.find(subagent => subagent.callId === activeView);
-	// The prompt belongs to the parent agent, so it is only usable in `main`.
-	const promptEnabled = activeSubAgent == null;
-	// Everything the keyboard acts on belongs to the transcript on screen, so
-	// the handlers below read the active view rather than the parent's history.
-	const viewMessages = activeSubAgent?.messages ?? messageHistory;
-	// The rendered view namespaces its reasoning keys with the subagent's call
-	// id, so the toggle below has to build the same key.
-	const reasoningKeyPrefix = activeSubAgent ? `${activeSubAgent.callId}-` : '';
-	const messageGroups = getMessageGroups(viewMessages);
+	const messageGroups = getMessageGroups(messageHistory);
+	const reasoningKeyPrefix = '';
 	const [prompt, setPrompt] = useState<PromptValue>(() => textValue(''));
 	const [isCommand, setIsCommand] = useState(false);
 	const [skills, setSkills] = useState<SkillFile[]>([]);
@@ -214,15 +184,7 @@ export default function App() {
 		() => activitySignature(messageHistory),
 		[messageHistory],
 	);
-	// Whether the view selector owns the arrows and Enter right now. The
-	// responding row draws the hint from this, and the prompt box answers the
-	// keys from the same predicate, so the two can never disagree.
-	const selectorActive = isViewSelectorActive(
-		viewOptions,
-		isEmptyPrompt(prompt),
-		!promptEnabled,
-	);
-	const transcriptBoxes = buildTranscriptBoxes(viewMessages);
+	const transcriptBoxes = buildTranscriptBoxes(messageHistory);
 	const refreshSkills = () => {
 		getSkillsFiles()
 			.then(setSkills)
@@ -255,19 +217,12 @@ export default function App() {
 	// Every menu below is driven by what is typed in the prompt box, so they
 	// all stand down while it is disabled: a menu left open would take the
 	// arrows and Enter for itself and strand the user in the subagent view.
-	const showProviderMenu =
-		isCommand && promptEnabled && command === '/provider';
+	const showProviderMenu = isCommand && command === '/provider';
 	const showModelMenu =
-		isCommand &&
-		promptEnabled &&
-		command === '/model' &&
-		activeProvider != null;
+		isCommand && command === '/model' && activeProvider != null;
 	const showEffortMenu =
-		isCommand &&
-		promptEnabled &&
-		command === '/efforts' &&
-		activeProvider != null;
-	const showKeyMenu = isCommand && promptEnabled && command === '/api-key';
+		isCommand && command === '/efforts' && activeProvider != null;
+	const showKeyMenu = isCommand && command === '/api-key';
 	const keyMenuItems = React.useMemo(() => {
 		const items: SlashMenuEntry[] = settings.providers.providers.map(
 			provider => ({
@@ -396,7 +351,6 @@ export default function App() {
 	}, [mcpConfig, mcp.servers]);
 	const showSlashMenu =
 		slashMenuOpen &&
-		promptEnabled &&
 		!showProviderMenu &&
 		!showModelMenu &&
 		!showEffortMenu &&
@@ -404,9 +358,8 @@ export default function App() {
 		slashItems.length > 0;
 	const statusHeight = 1;
 	// The responding status row sits just above the prompt box. It only needs a
-	// row of its own while there is something to say: a live activity, or a view
-	// to switch to.
-	const showRespondingRow = responding || hasMultipleViews(viewOptions);
+	// row of its own while there is something to say: a live activity.
+	const showRespondingRow = responding;
 	const respondingRowHeight = showRespondingRow ? 1 : 0;
 	const promptMaxHeight = Math.min(8, Math.max(3, Math.floor(rows * 0.25)));
 	// While a paste chip is expanded the box grows so the pasted text is actually
@@ -1067,9 +1020,9 @@ export default function App() {
 		if (key.tab) {
 			const newFocus: Focused = focus === 'ChatBox' ? 'PromptBox' : 'ChatBox';
 			setFocus(newFocus);
-			const recentMessage = viewMessages.at(-1);
+			const recentMessage = messageHistory.at(-1);
 			if (newFocus === 'ChatBox' && recentMessage) {
-				focusMessage(viewMessages.length - 1);
+				focusMessage(messageHistory.length - 1);
 			} else if (newFocus === 'PromptBox') {
 				focusMessage(null);
 			}
@@ -1092,7 +1045,7 @@ export default function App() {
 					: messageGroups.find(group => group.includes(focusedMessageIndex));
 			if (selectedGroup) {
 				const content = selectedGroup
-					.map(index => viewMessages[index]?.content)
+					.map(index => messageHistory[index]?.content)
 					.filter((value): value is string => value !== undefined)
 					.join('\n');
 				void copyToClipboard(content)
@@ -1106,7 +1059,7 @@ export default function App() {
 		}
 		if (_input === ' ' && focus === 'ChatBox' && focusedMessageIndex !== null) {
 			// expand/collapse the focused reasoning block or tool-call group
-			const focusedMessage = viewMessages[focusedMessageIndex];
+			const focusedMessage = messageHistory[focusedMessageIndex];
 			if (focusedMessage?.role === ContentType.reasoning_content) {
 				// the reasoning key is the owning box's first message index,
 				// prefixed exactly as the rendered view prefixes it
@@ -1174,11 +1127,7 @@ export default function App() {
 					    up with the transcript rather than being erased on input.
 					    A subagent view replaces the whole region: its transcript
 					    is the only place that work is visible. */}
-					{activeSubAgent ? (
-						<SubAgentView subagent={activeSubAgent} height={chatHeight} />
-					) : (
-						<ChatBox height={chatHeight} sessionId={sessionId} />
-					)}
+					<ChatBox height={chatHeight} sessionId={sessionId} />
 				</Box>
 
 				<Box
@@ -1399,9 +1348,6 @@ export default function App() {
 								responding={responding}
 								statusLabel={statusLabel}
 								activityKey={activityKey}
-								viewOptions={viewOptions}
-								pendingView={pendingView}
-								selectorActive={selectorActive}
 							/>
 						</Box>
 					)}
@@ -1427,13 +1373,6 @@ export default function App() {
 									maxHeight={promptHeight}
 									menuOpen={showSlashMenu || mcpMenuOpen}
 									onStatus={showClipboardStatus}
-									selectorActive={selectorActive}
-									onCycleView={cyclePendingView}
-									onApplyView={applyPendingView}
-									// The prompt is the parent agent's, so it stays
-									// out of the way while a subagent's transcript
-									// is on screen.
-									disabled={!promptEnabled}
 								/>
 							</Box>
 						)}

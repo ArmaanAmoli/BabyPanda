@@ -24,7 +24,6 @@ import {
   type UserMessage,
   type WsToolCallStats,
   type WsToolPageResult,
-  WsEventTypes,
   ContentType,
 } from '@baby-panda/types';
 import { getSkillByName, readSkillBody, writeSkill } from '@baby-panda/utils';
@@ -39,8 +38,6 @@ import { getWebPage } from './getWebPageContent';
 import { imagePathToURL } from './viewImage';
 import { addToMemory } from '../memory/utils/memory';
 import { listNotes, readNotes, writeNotes, editNotes, deleteNotes } from '../memory/utils/notes';
-import { executeSubAgentCall } from './subagent/executeSubAgent';
-import type { BabyPandaSubAgent } from './subagent/main';
 
 const AddToMemorySchema = z.object({ content: z.string() });
 const WriteNotesSchema = z.object({
@@ -269,7 +266,6 @@ export class ToolExecutor {
 
   async executeTool(calls: AgentToolCall[]): Promise<void> {
     const pending: Tool[] = [];
-    const subAgentRuns: { call: Tool; run: Promise<void> }[] = [];
     const imageMessages: UserMessage[] = [];
 
     const flushPending = async () => {
@@ -314,56 +310,14 @@ export class ToolExecutor {
             await this.executeViewImage(call, imageMessages);
             break;
           case 'sub_agent':
-            // Start the subagent without awaiting it here so several
-            // subagent calls in this batch can run concurrently.
             await flushPending();
-
-            const registerSubAgent = (subAgent: BabyPandaSubAgent) => {
-              this.parent.registerActiveSubAgent(subAgent);
-            };
-            const unRegisterSubAgent = (subAgent: BabyPandaSubAgent) => {
-              this.parent.unregisterActiveSubAgent(subAgent);
-            };
-
-            const emit = (contentType: WsEventTypes, payload: any) => {
-              this.parent.emit(contentType, payload);
-            };
-
-            const onPermission = (permission: UserPermission) => {
-              this.parent.emit(ContentType.permission, permission);
-            };
-
-            subAgentRuns.push({
+            await this.onToolResult({
               call,
-              run: executeSubAgentCall({
-                url: this.parent.client.url,
-                apikey: this.parent.client.apikey,
-                call,
-                emit,
-                onPermission,
-                sessionId: this.parent.sessionId,
-                registerSubAgent,
-                unRegisterSubAgent,
-
-                persistAndEmitResult: (
-                  persistedCall,
-                  content,
-                  success,
-                  error,
-                  before,
-                  stats,
-                  pages,
-                ) =>
-                  this.onToolResult({
-                    call: persistedCall,
-                    content,
-                    success,
-                    ...(error !== undefined ? { error } : {}),
-                    ...(before !== undefined ? { before } : {}),
-                    ...(stats !== undefined ? { stats } : {}),
-                    ...(pages !== undefined ? { pages } : {}),
-                  }),
-              }),
+              content:
+                'sub_agent is temporarily unavailable: subagent execution is being reworked to run in the background.',
+              success: false,
+              error:
+                'sub_agent is temporarily unavailable: subagent execution is being reworked to run in the background.',
             });
             break;
           default:
@@ -371,28 +325,6 @@ export class ToolExecutor {
         }
       }
       await flushPending();
-      if (subAgentRuns.length > 0) {
-        const settledRuns = await Promise.allSettled(
-          subAgentRuns.map((subAgentRun) => subAgentRun.run),
-        );
-        for (const [index, settledRun] of settledRuns.entries()) {
-          if (settledRun.status !== 'rejected') continue;
-          // A subagent can reject before it persists its own result (session
-          // creation, dynamic import, result persistence). Record a failed
-          // tool result so the call never stays running and the CLI never
-          // shows "no result recorded".
-          const call = subAgentRuns[index]!.call;
-          const errorMessage = `Subagent execution failed before producing a result: ${errorToString(
-            settledRun.reason,
-          )}`;
-          await this.onToolResult({
-            call,
-            content: errorMessage,
-            success: false,
-            error: errorMessage,
-          });
-        }
-      }
     } finally {
       for (const imageMessage of imageMessages.splice(0)) {
         await this.onImageMessage(imageMessage);

@@ -1,6 +1,5 @@
 import React, {useState} from 'react';
 import {SessionProvider} from '../context/SessionDetails';
-import {SubAgentsProvider} from '../context/SubAgents';
 import {PendingPermissionMessagesProvider} from '../context/PendingPermissionMessages';
 import {SocketProvider} from '../context/WebSocket';
 import {McpProvider} from '../context/McpContext';
@@ -54,29 +53,27 @@ export function SessionGate({
 				{/* Outermost of the transcript providers: the socket feeds it, the
 				    focus model walks whichever view it has open, and the app
 				    renders it. */}
-				<SubAgentsProvider>
-					<MessageHistoryProvider>
-						<PendingPermissionMessagesProvider>
-							<ViewPortMessageProvider>
-								<VisibleMessageProvider>
-									<ToolCallsProvider>
-										<McpProvider>
-											<BackgroundProcessProvider>
-												<SocketProvider>
-													<ToolCallUiProvider>
-														<ReasoningUiProvider>
-															<App />
-														</ReasoningUiProvider>
-													</ToolCallUiProvider>
-												</SocketProvider>
-											</BackgroundProcessProvider>
-										</McpProvider>
-									</ToolCallsProvider>
-								</VisibleMessageProvider>
-							</ViewPortMessageProvider>
-						</PendingPermissionMessagesProvider>
-					</MessageHistoryProvider>
-				</SubAgentsProvider>
+				<MessageHistoryProvider>
+					<PendingPermissionMessagesProvider>
+						<ViewPortMessageProvider>
+							<VisibleMessageProvider>
+								<ToolCallsProvider>
+									<McpProvider>
+										<BackgroundProcessProvider>
+											<SocketProvider>
+												<ToolCallUiProvider>
+													<ReasoningUiProvider>
+														<App />
+													</ReasoningUiProvider>
+												</ToolCallUiProvider>
+											</SocketProvider>
+										</BackgroundProcessProvider>
+									</McpProvider>
+								</ToolCallsProvider>
+							</VisibleMessageProvider>
+						</ViewPortMessageProvider>
+					</PendingPermissionMessagesProvider>
+				</MessageHistoryProvider>
 			</SessionProvider>
 		);
 	}

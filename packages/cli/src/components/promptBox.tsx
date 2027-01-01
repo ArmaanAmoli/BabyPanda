@@ -42,13 +42,6 @@ const UNDO_LIMIT = 100;
  */
 const PASTE_COLLAPSE_ROW_THRESHOLD = 2;
 
-/**
- * Shown in place of the placeholder while the box is disabled. The prompt
- * belongs to the parent agent, so it has nothing to say about a subagent's
- * transcript — and the row has to say why it went quiet.
- */
-const DISABLED_HINT = 'viewing a subagent · switch to main to write';
-
 export interface PromptBoxArgs {
 	placeholder: string;
 	value: PromptValue;
@@ -60,23 +53,6 @@ export interface PromptBoxArgs {
 	menuOpen?: boolean;
 	/** Transient status line for clipboard image pastes (the app's toast). */
 	onStatus?: (message: string) => void;
-	/**
-	 * Whether the view selector owns the arrows and Enter right now. Computed
-	 * once by the app (see isViewSelectorActive) and shared with the responding
-	 * row, so the keys this box answers to and the hint that row draws can
-	 * never disagree.
-	 */
-	selectorActive?: boolean;
-	/** Cycles the offered view; `direction` is +1 (down) or -1 (up). */
-	onCycleView?: (direction: 1 | -1) => void;
-	/** Shows the offered view. */
-	onApplyView?: () => void;
-	/**
-	 * The prompt belongs to the parent agent, so it is disabled while a
-	 * subagent's transcript is on screen: no typing, no submit. The view
-	 * selector keeps working, so the box is never a dead end.
-	 */
-	disabled?: boolean;
 }
 
 interface Snapshot {
@@ -186,10 +162,6 @@ function PromptInput({
 	menuOpen,
 	active,
 	onStatus,
-	viewSelectorActive,
-	onCycleView,
-	onApplyView,
-	disabled,
 }: {
 	value: PromptValue;
 	placeholder: string;
@@ -200,12 +172,6 @@ function PromptInput({
 	menuOpen: boolean;
 	active: boolean;
 	onStatus?: (message: string) => void;
-	/** The view selector owns the arrows and Enter while the prompt is empty. */
-	viewSelectorActive: boolean;
-	onCycleView?: (direction: 1 | -1) => void;
-	onApplyView?: () => void;
-	/** No editing and no submit; only the view selector still answers. */
-	disabled: boolean;
 }) {
 	const text = promptText(value);
 	const wrapWidth = Math.max(1, width - SCROLLBAR_WIDTH);
@@ -525,31 +491,6 @@ function PromptInput({
 			// While the slash menu is open it owns submit and vertical navigation.
 			if (menuOpen && (key.return || key.upArrow || key.downArrow)) return;
 
-			// An empty prompt leaves the arrows and Enter with nothing to edit,
-			// so the view selector borrows them: cycling the offered view and
-			// opening it are the only things those keys could mean here.
-			if (viewSelectorActive) {
-				if (key.upArrow) {
-					onCycleView?.(-1);
-					return;
-				}
-
-				if (key.downArrow) {
-					onCycleView?.(1);
-					return;
-				}
-
-				if (key.return) {
-					onApplyView?.();
-					return;
-				}
-			}
-
-			// A disabled box answers to nothing else. The keys are swallowed
-			// rather than ignored: the box holds the focus, so letting them
-			// through would edit a transcript the user is not looking at.
-			if (disabled) return;
-
 			// Enter arrives as a carriage return on every terminal, but some
 			// send CRLF. A CRLF must submit rather than be inserted as literal
 			// text: a stray carriage return in the value is what originally
@@ -682,17 +623,6 @@ function PromptInput({
 		},
 		{isActive: active},
 	);
-
-	// The value is kept — it comes back when the box is enabled again — but the
-	// editor is replaced by the reason it is quiet, so a disabled box never
-	// looks like one that is merely empty.
-	if (disabled) {
-		return (
-			<Box ref={viewportRef} width={width} height={maxLines} flexShrink={0}>
-				<Text dimColor>{DISABLED_HINT}</Text>
-			</Box>
-		);
-	}
 
 	if (isEmptyPrompt(value)) {
 		return (
@@ -840,10 +770,6 @@ export default function PromptBox({
 	maxHeight = 8,
 	menuOpen = false,
 	onStatus,
-	selectorActive = false,
-	onCycleView,
-	onApplyView,
-	disabled = false,
 }: PromptBoxArgs) {
 	const terminal = useTerminal();
 	const width = getInputColumnWidth(terminal.columns);
@@ -865,10 +791,6 @@ export default function PromptBox({
 					menuOpen={menuOpen}
 					active={active}
 					onStatus={onStatus}
-					viewSelectorActive={selectorActive}
-					onCycleView={onCycleView}
-					onApplyView={onApplyView}
-					disabled={disabled}
 				/>
 			) : (
 				<Text dimColor>{placeholder}</Text>

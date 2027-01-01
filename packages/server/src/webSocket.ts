@@ -16,7 +16,6 @@ import type {
   ServerStreamChunkSchemaType,
   SkillEventPayload,
   CompactionEventPayload,
-  SubAgentEvent,
 } from '@baby-panda/types';
 
 const cwd = process.cwd().replaceAll('/', '-').replace('-', '');
@@ -124,11 +123,6 @@ const websocketHandler = (c: Context, next: Next) => {
             }),
           );
         };
-        const onSubAgentEvent = (event: SubAgentEvent) => {
-          const msg: WsCommonMessage = { eventType: WsEventTypes.subagent, payload: event };
-          ws.send(JSON.stringify(msg));
-        };
-
         cleanup = async () => {
           Object.entries(handlers).forEach(([eventName, handler]) => {
             babyPanda.off(eventName, handler);
@@ -142,7 +136,6 @@ const websocketHandler = (c: Context, next: Next) => {
           babyPanda.off('end', onLoopEnd);
           babyPanda.off('error', onError);
           babyPanda.off('context-update', onContextUpdate);
-          babyPanda.off(WsEventTypes.subagent, onSubAgentEvent);
           babyPanda.off(WsEventTypes.background, onBackgroundProcesses);
         };
 
@@ -168,7 +161,6 @@ const websocketHandler = (c: Context, next: Next) => {
         babyPanda.on('end', onLoopEnd);
         babyPanda.on('error', onError);
         babyPanda.on('context-update', onContextUpdate);
-        babyPanda.on(WsEventTypes.subagent, onSubAgentEvent);
         babyPanda.on(WsEventTypes.background, onBackgroundProcesses);
 
         // init() restores the model settings persisted on the session row;

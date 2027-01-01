@@ -514,7 +514,7 @@ export const baseTools: ModelTool[] = [
     function: {
       name: 'sub_agent',
       description:
-        'Spawn a specialized subagent to independently handle a scoped task and return its findings or result. Use Explore for read-only codebase investigation, Plan for designing an implementation approach, and General for tasks that may require broader tools.',
+        'Spawn a specialized subagent to independently handle a scoped task in the background; results are delivered asynchronously. Use Explore for read-only codebase investigation, Plan for designing an implementation approach, and General for tasks that may require broader tools.',
       parameters: {
         type: 'object',
         properties: {

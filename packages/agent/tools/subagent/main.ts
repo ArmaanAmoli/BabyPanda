@@ -15,7 +15,6 @@ export interface SubAgentArgs {
   model: string;
   reasoningEffort: ReasoningEffort;
   // mode?: Mode;
-  background?: boolean; // true means subagent runs as a seprate worker.
 }
 
 const PURPOSE_INSTRUCTIONS: Record<SubAgentPurpose, string> = {
@@ -52,23 +51,13 @@ export class BabyPandaSubAgent extends BabyPandaAgent {
   // readonly parent: BabyPandaAgent;
   private readonly purpose: SubAgentPurpose;
   private readonly allowedToolNames: ReadonlySet<string>;
-  private readonly isBackground: boolean;
 
-  constructor({
-    url,
-    apikey,
-    purpose,
-    sessionId,
-    model,
-    reasoningEffort,
-    background,
-  }: SubAgentArgs) {
+  constructor({ url, apikey, purpose, sessionId, model, reasoningEffort }: SubAgentArgs) {
     super({ url, apikey }, sessionId);
     this.reasoningEffort = reasoningEffort;
     this.purpose = purpose;
     this.model = model;
     this.contextWindow = Models.Nvidia.models[model]?.contextLength ?? this.contextWindow;
-    this.isBackground = background ?? false;
 
     if (purpose == 'Explore' || purpose == 'Plan') {
       this.systemInstructions = {

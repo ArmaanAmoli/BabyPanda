@@ -86,6 +86,7 @@ export namespace BackgroundAgent {
           await parent.message({
             role: Role.user,
             content: error.length == 0 ? content : `[ERROR]: ${error}`,
+            isInjected: true,
           });
         }
         //required emitter function

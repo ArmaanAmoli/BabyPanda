@@ -647,30 +647,8 @@ export const SubAgentSchema = z.object({
    * only validates that the value is a real effort.
    */
   reasoningEffort: z.enum(ReasoningEffort),
-  background: z.boolean().default(false).optional(),
 });
 export type SubAgent = z.infer<typeof SubAgentSchema>;
-
-/**
- * The complete result collected from a subagent run. Content and reasoning
- * contain every streamed chunk in order; tool calls and results preserve the
- * work the subagent performed before it produced its final answer.
- */
-export const SubAgentResultSchema = z.object({
-  name: z.string(),
-  purpose: SubAgentPurposeSchema,
-  prompt: z.string(),
-  model: z.string(),
-  reasoningEffort: z.enum(ReasoningEffort),
-  content: z.string(),
-  reasoning: z.string(),
-  toolCalls: z.array(WsToolCallRequestSchema),
-  toolResults: z.array(WsToolResultEventSchema),
-  errors: z.array(z.string()),
-  completed: z.boolean(),
-  success: z.boolean(),
-});
-export type SubAgentResult = z.infer<typeof SubAgentResultSchema>;
 
 /**
  * Lifecycle and streaming events for a running subagent, emitted by the

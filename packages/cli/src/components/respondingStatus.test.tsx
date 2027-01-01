@@ -3,7 +3,6 @@ import React from 'react';
 import {EventEmitter} from 'node:events';
 import {render as inkRender} from 'ink';
 import {RespondingStatus, type RespondingStatusProps} from './respondingStatus';
-import {MAIN_VIEW, type ViewOption} from '../utils/viewSelector';
 import {RESPONDING_VERBS} from '../utils/respondingVerbs';
 
 class FakeStdout extends EventEmitter {
@@ -26,12 +25,6 @@ const WIDE = 120;
 // eslint-disable-next-line no-control-regex
 const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g;
 
-const MAIN_ONLY: ViewOption[] = [{id: MAIN_VIEW, label: 'main'}];
-const WITH_SUBAGENT: ViewOption[] = [
-	{id: MAIN_VIEW, label: 'main'},
-	{id: 'call-1', label: 'auth-map'},
-];
-
 function props(
 	overrides: Partial<RespondingStatusProps> = {},
 ): RespondingStatusProps {
@@ -39,9 +32,6 @@ function props(
 		responding: false,
 		statusLabel: 'Responding',
 		activityKey: 'content',
-		viewOptions: MAIN_ONLY,
-		pendingView: MAIN_VIEW,
-		selectorActive: false,
 		...overrides,
 	};
 }
@@ -75,40 +65,20 @@ async function renderRow(
 }
 
 describe('responding status — composition', () => {
-	test('the view sits just to the right of the verb, not the far corner', async () => {
+	test('the activity shows when responding', async () => {
 		const row = await renderRow({
 			responding: true,
 			statusLabel: 'Responding',
-			viewOptions: WITH_SUBAGENT,
-			pendingView: MAIN_VIEW,
-			selectorActive: true,
-		});
-		const verb = findVerb(row)!;
-		const verbEnd = row.indexOf(verb) + verb.length;
-		const viewStart = row.indexOf('view:');
-		// The view follows the verb directly (a couple of spaces), it is not
-		// pushed out to the right edge of the wide terminal.
-		expect(viewStart).toBeGreaterThan(verbEnd);
-		expect(viewStart - verbEnd).toBeLessThanOrEqual(4);
-	});
-
-	test('the view shows on its own while the run is idle', async () => {
-		const row = await renderRow({
-			responding: false,
-			viewOptions: WITH_SUBAGENT,
-			pendingView: 'call-1',
-		});
-		expect(row).toContain('view: auth-map');
-		expect(findVerb(row)).toBeUndefined();
-	});
-
-	test('the activity shows on its own when there are no subagents', async () => {
-		const row = await renderRow({
-			responding: true,
-			statusLabel: 'Responding',
-			viewOptions: MAIN_ONLY,
 		});
 		expect(findVerb(row)).toBeDefined();
-		expect(row).not.toContain('view:');
+	});
+
+	test('nothing shows while idle', async () => {
+		const row = await renderRow({
+			responding: false,
+			statusLabel: 'Responding',
+		});
+		expect(findVerb(row)).toBeUndefined();
+		expect(row.trim()).toBe('');
 	});
 });
