@@ -128,6 +128,14 @@ const websocketHandler = (c: Context, next: Next) => {
           const msg: WsCommonMessage = { eventType: WsEventTypes.subagent, payload: event };
           ws.send(JSON.stringify(msg));
         };
+        const onReasoningEnd = (payload: { durationMs: number }) => {
+          const msg: WsCommonMessage = { eventType: WsEventTypes.reasoning_end, payload };
+          ws.send(JSON.stringify(msg));
+        };
+        const onTokenUsage = (payload: { outputTokens: number }) => {
+          const msg: WsCommonMessage = { eventType: WsEventTypes.token_usage, payload };
+          ws.send(JSON.stringify(msg));
+        };
 
         cleanup = async () => {
           Object.entries(handlers).forEach(([eventName, handler]) => {
@@ -144,6 +152,8 @@ const websocketHandler = (c: Context, next: Next) => {
           babyPanda.off('context-update', onContextUpdate);
           babyPanda.off(WsEventTypes.subagent, onSubAgentEvent);
           babyPanda.off(WsEventTypes.background, onBackgroundProcesses);
+          babyPanda.off(WsEventTypes.reasoning_end, onReasoningEnd);
+          babyPanda.off(WsEventTypes.token_usage, onTokenUsage);
         };
 
         // content, reasoning and the dedicated error stream all travel as
@@ -170,6 +180,8 @@ const websocketHandler = (c: Context, next: Next) => {
         babyPanda.on('context-update', onContextUpdate);
         babyPanda.on(WsEventTypes.subagent, onSubAgentEvent);
         babyPanda.on(WsEventTypes.background, onBackgroundProcesses);
+        babyPanda.on(WsEventTypes.reasoning_end, onReasoningEnd);
+        babyPanda.on(WsEventTypes.token_usage, onTokenUsage);
 
         // init() restores the model settings persisted on the session row;
         // wait for it so the initial setting payload carries the restored

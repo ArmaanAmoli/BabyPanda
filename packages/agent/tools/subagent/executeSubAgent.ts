@@ -1,6 +1,5 @@
 import {
   ContentType,
-  ReasoningEffort,
   Role,
   SubAgentSchema,
   WsEventTypes,
@@ -178,6 +177,12 @@ export async function executeSubAgentCall({
     subagent.on(ContentType.reasoning_content, (chunk: string) => {
       result.reasoning += chunk;
       emitSubAgent('reasoning_content', { content: chunk });
+    });
+    subagent.on(WsEventTypes.reasoning_end, (payload: { durationMs: number }) => {
+      emitSubAgent('reasoning_end', { durationMs: payload.durationMs });
+    });
+    subagent.on(WsEventTypes.token_usage, (payload: { outputTokens: number }) => {
+      emitSubAgent('token_usage', { outputTokens: payload.outputTokens });
     });
     subagent.on(ContentType.tool_call, (calls: WsToolCallRequest[]) => {
       result.toolCalls.push(...calls);
